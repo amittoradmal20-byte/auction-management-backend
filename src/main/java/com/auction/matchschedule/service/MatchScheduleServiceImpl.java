@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -24,19 +23,13 @@ import com.auction.matchschedule.dto.response.MatchScheduleGenerationResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleTeamDrawResponse;
 
-import com.auction.matchschedule.engine.AllocatedFixtureValidator;
-import com.auction.matchschedule.engine.AllowedPlayingDateGenerator;
-import com.auction.matchschedule.engine.CalendarFixtureAllocator;
-import com.auction.matchschedule.engine.FairMatchOrderingEngine;
-import com.auction.matchschedule.engine.MatchTimeSlotGenerator;
-import com.auction.matchschedule.engine.PartialRoundRobinGenerator;
 import com.auction.matchschedule.engine.RandomTeamDrawGenerator;
-import com.auction.matchschedule.engine.RoundRobinGenerator;
 import com.auction.matchschedule.engine.SchedulingCalendarConfig;
+import com.auction.matchschedule.engine.ScheduleSimulationEngine;
+import com.auction.matchschedule.engine.ScheduleSimulationRequest;
+import com.auction.matchschedule.engine.ScheduleSimulationResult;
 
 import com.auction.matchschedule.engine.CalendarFixtureAllocator.AllocatedFixture;
-import com.auction.matchschedule.engine.MatchTimeSlotGenerator.MatchTimeSlot;
-import com.auction.matchschedule.engine.RoundRobinGenerator.RoundRobinMatch;
 
 import com.auction.matchschedule.entity.MatchSchedule;
 import com.auction.matchschedule.entity.MatchScheduleExcludedDate;
@@ -54,17 +47,13 @@ import com.auction.matchschedule.repository.MatchScheduleFixtureRepository;
 import com.auction.matchschedule.repository.MatchScheduleRepository;
 import com.auction.matchschedule.repository.MatchScheduleTeamDrawRepository;
 
-import com.auction.matchschedule.service.MatchScheduleService;
+import com.auction.matchschedule.validator.MatchScheduleConfigurationValidator;
 
 import com.auction.tournament.entity.Tournament;
 import com.auction.tournament.repository.TournamentRepository;
 import com.auction.matchschedule.enums.PlayoffFormat;
 import com.auction.tournamentteam.entity.TournamentTeam;
-import com.auction.matchschedule.engine.PlayoffFixtureGenerator;
-import com.auction.matchschedule.engine.PlayoffFixtureGenerator.PlayoffMatch;
 
-import com.auction.matchschedule.engine.PlayoffFixtureAllocator;
-import com.auction.matchschedule.engine.PlayoffFixtureValidator;
 import com.auction.matchschedule.engine.PlayoffFixtureAllocator.AllocatedPlayoffFixture;
 
 @Service
@@ -92,16 +81,14 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	// ==========================================
 
 	private final RandomTeamDrawGenerator randomTeamDrawGenerator;
-	private final RoundRobinGenerator roundRobinGenerator;
-	private final PartialRoundRobinGenerator partialRoundRobinGenerator;
-	private final FairMatchOrderingEngine fairMatchOrderingEngine;
-	private final AllowedPlayingDateGenerator allowedPlayingDateGenerator;
-	private final MatchTimeSlotGenerator matchTimeSlotGenerator;
-	private final CalendarFixtureAllocator calendarFixtureAllocator;
-	private final AllocatedFixtureValidator allocatedFixtureValidator;
-	private final PlayoffFixtureGenerator playoffFixtureGenerator;
-	private final PlayoffFixtureAllocator playoffFixtureAllocator;
-	private final PlayoffFixtureValidator playoffFixtureValidator;
+
+	private final ScheduleSimulationEngine scheduleSimulationEngine;
+
+	// ==========================================
+	// VALIDATORS
+	// ==========================================
+
+	private final MatchScheduleConfigurationValidator configurationValidator;
 
 	// ==========================================
 	// CONSTRUCTOR
@@ -111,11 +98,8 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 			MatchScheduleFixtureRepository fixtureRepository, MatchScheduleTeamDrawRepository teamDrawRepository,
 			MatchScheduleExcludedDateRepository excludedDateRepository, TournamentRepository tournamentRepository,
 			MatchScheduleMapper mapper, RandomTeamDrawGenerator randomTeamDrawGenerator,
-			RoundRobinGenerator roundRobinGenerator, PartialRoundRobinGenerator partialRoundRobinGenerator,
-			FairMatchOrderingEngine fairMatchOrderingEngine, AllowedPlayingDateGenerator allowedPlayingDateGenerator,
-			MatchTimeSlotGenerator matchTimeSlotGenerator, CalendarFixtureAllocator calendarFixtureAllocator,
-			AllocatedFixtureValidator allocatedFixtureValidator, PlayoffFixtureGenerator playoffFixtureGenerator,
-			PlayoffFixtureAllocator playoffFixtureAllocator, PlayoffFixtureValidator playoffFixtureValidator) {
+			ScheduleSimulationEngine scheduleSimulationEngine,
+			MatchScheduleConfigurationValidator configurationValidator) {
 
 		this.scheduleRepository = scheduleRepository;
 		this.fixtureRepository = fixtureRepository;
@@ -125,17 +109,9 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 		this.mapper = mapper;
 
 		this.randomTeamDrawGenerator = randomTeamDrawGenerator;
-		this.roundRobinGenerator = roundRobinGenerator;
-		this.partialRoundRobinGenerator = partialRoundRobinGenerator;
-		this.fairMatchOrderingEngine = fairMatchOrderingEngine;
-		this.allowedPlayingDateGenerator = allowedPlayingDateGenerator;
-		this.matchTimeSlotGenerator = matchTimeSlotGenerator;
-		this.calendarFixtureAllocator = calendarFixtureAllocator;
-		this.allocatedFixtureValidator = allocatedFixtureValidator;
-		this.playoffFixtureGenerator = playoffFixtureGenerator;
 
-		this.playoffFixtureAllocator = playoffFixtureAllocator;
-		this.playoffFixtureValidator = playoffFixtureValidator;
+		this.scheduleSimulationEngine = scheduleSimulationEngine;
+		this.configurationValidator = configurationValidator;
 	}
 
 	// ==========================================
@@ -145,42 +121,20 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	@Override
 	public MatchScheduleResponse createSchedule(MatchScheduleCreateRequest request) {
 
-		if (request == null) {
-			throw new IllegalArgumentException("Match schedule request is required.");
-		}
-
-		if (request.getTournamentId() == null) {
-			throw new IllegalArgumentException("Tournament ID is required.");
-		}
-
-		if (request.getSchedulingType() == null) {
-			throw new IllegalArgumentException("Scheduling type is required.");
-		}
+		configurationValidator.validateScheduleConfiguration(request);
 
 		// ==========================================
 		// VALIDATE LEAGUE CONFIGURATION
 		// ==========================================
 
-		String normalizedLeagueFormat = validateLeagueConfiguration(request.getLeagueFormat(),
+		String normalizedLeagueFormat = configurationValidator.validateLeagueConfiguration(request.getLeagueFormat(),
 				request.getOpponentsToSkip());
 
 		// ==========================================
 		// VALIDATE PLAYOFF CONFIGURATION
 		// ==========================================
 
-		PlayoffFormat playoffFormat = validatePlayoffConfiguration(request.getPlayoffFormat());
-
-		if (request.getStartDate() == null || request.getEndDate() == null
-				|| request.getStartDate().isAfter(request.getEndDate())) {
-
-			throw new IllegalArgumentException("Invalid schedule start date or end date.");
-		}
-
-		if (request.getDailyStartTime() == null || request.getDailyEndTime() == null
-				|| !request.getDailyStartTime().isBefore(request.getDailyEndTime())) {
-
-			throw new IllegalArgumentException("Daily start time must be before end time.");
-		}
+		PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(request.getPlayoffFormat());
 
 		Tournament tournament = tournamentRepository.findById(request.getTournamentId())
 				.orElseThrow(() -> new IllegalArgumentException("Tournament not found: " + request.getTournamentId()));
@@ -235,10 +189,6 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 		if (request.getExcludedDates() != null) {
 
 			for (LocalDate date : request.getExcludedDates()) {
-
-				if (date == null) {
-					throw new IllegalArgumentException("Excluded dates cannot contain null.");
-				}
 
 				MatchScheduleExcludedDate excluded = new MatchScheduleExcludedDate();
 
@@ -311,27 +261,25 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 		long seed = request != null && request.getRandomSeed() != null ? request.getRandomSeed()
 				: schedule.getRandomSeed();
 
-		int minimumGap = request != null && request.getMinimumMatchesBetweenAppearances() != null
-				? request.getMinimumMatchesBetweenAppearances()
-				: schedule.getMinimumMatchesBetweenAppearances();
+		Integer minimumGap = schedule.getMinimumMatchesBetweenAppearances();
 
-		if (minimumGap < 1) {
-
-			throw new IllegalArgumentException("Minimum matches between appearances "
-					+ "must be at least 1 for the current " + "fairness ordering engine.");
+		if (request != null && request.getMinimumMatchesBetweenAppearances() != null) {
+			minimumGap = request.getMinimumMatchesBetweenAppearances();
 		}
+
+		configurationValidator.validateMinimumMatchGap(minimumGap);
 
 		// ==========================================
 		// STEP 1A: VALIDATE LEAGUE CONFIGURATION
 		// ==========================================
 
-		String leagueFormat = validateLeagueConfiguration(schedule.getLeagueFormat(), schedule.getOpponentsToSkip());
+		String leagueFormat = configurationValidator.validateLeagueConfiguration(schedule.getLeagueFormat(), schedule.getOpponentsToSkip());
 
 		// ==========================================
 		// STEP 1B: VALIDATE PLAYOFF CONFIGURATION
 		// ==========================================
 
-		PlayoffFormat playoffFormat = validatePlayoffConfiguration(schedule.getPlayoffFormat());
+		PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(schedule.getPlayoffFormat());
 
 		// Validate saved qualifying team count.
 
@@ -356,94 +304,39 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 		if ("PARTIAL_ROUND_ROBIN".equals(leagueFormat)) {
 
-			validatePartialRoundRobinTeamCount(randomizedTeams.size(), schedule.getOpponentsToSkip());
+			configurationValidator.validatePartialRoundRobinTeamCount(randomizedTeams.size(), schedule.getOpponentsToSkip());
 		}
 
 		// ==========================================
 		// STEP 2B: VALIDATE PLAYOFF TEAM COUNT
 		// ==========================================
 
-		validatePlayoffTeamCount(playoffFormat, randomizedTeams.size());
+		configurationValidator.validatePlayoffTeamCount(playoffFormat, randomizedTeams.size());
 
 		// ==========================================
-		// STEP 3: GENERATE LEAGUE FIXTURES
+		// STEP 3: BUILD SIMULATION REQUEST
 		// ==========================================
 
-		List<RoundRobinMatch> roundRobinMatches = switch (leagueFormat) {
-		case "SINGLE_ROUND_ROBIN" -> roundRobinGenerator.generate(randomizedTeams, false);
-		case "DOUBLE_ROUND_ROBIN" -> roundRobinGenerator.generate(randomizedTeams, true);
-		case "PARTIAL_ROUND_ROBIN" ->
-			partialRoundRobinGenerator.generate(randomizedTeams, schedule.getOpponentsToSkip(), seed);
-		default -> throw new IllegalArgumentException("Unsupported league format: " + leagueFormat);
-		};
+		ScheduleSimulationRequest simulationRequest = buildSimulationRequest(schedule, randomizedTeams,
+				leagueFormat, playoffFormat, seed, minimumGap);
 
 		// ==========================================
-		// STEP 3A: VALIDATE GENERATED LEAGUE PAIRINGS
+		// STEP 4: SIMULATE COMPLETE MATCH SCHEDULE
 		// ==========================================
 
-		validateGeneratedLeaguePairings(randomizedTeams, roundRobinMatches, leagueFormat,
-				schedule.getOpponentsToSkip());
+		ScheduleSimulationResult simulationResult = scheduleSimulationEngine.simulate(simulationRequest);
 
 		// ==========================================
-		// STEP 4: APPLY FAIR MATCH ORDERING
+		// STEP 5: EXTRACT VALIDATED LEAGUE FIXTURES
 		// ==========================================
 
-		List<RoundRobinMatch> orderedMatches = fairMatchOrderingEngine.arrange(roundRobinMatches, seed);
+		List<AllocatedFixture> allocatedFixtures = simulationResult.getAllocatedFixtures();
 
 		// ==========================================
-		// STEP 5: BUILD CALENDAR CONFIGURATION
+		// STEP 6: EXTRACT VALIDATED PLAYOFF FIXTURES
 		// ==========================================
 
-		SchedulingCalendarConfig config = buildCalendarConfig(schedule, minimumGap);
-
-		// ==========================================
-		// STEP 6: GENERATE PLAYING DATES
-		// ==========================================
-
-		List<LocalDate> playingDates = allowedPlayingDateGenerator.generate(config);
-
-		// ==========================================
-		// STEP 7: GENERATE TIME SLOTS
-		// ==========================================
-
-		List<MatchTimeSlot> availableSlots = matchTimeSlotGenerator.generate(playingDates, config);
-
-		// ==========================================
-		// STEP 8: ALLOCATE FIXTURES
-		// ==========================================
-
-		List<AllocatedFixture> allocatedFixtures = calendarFixtureAllocator.allocate(orderedMatches, availableSlots,
-				config);
-
-		// ==========================================
-		// STEP 9: VALIDATE ALLOCATED FIXTURES
-		// ==========================================
-
-		allocatedFixtureValidator.validate(allocatedFixtures, config);
-
-		// ==========================================
-		// STEP 9A: GENERATE PLAYOFF FIXTURES
-		// ==========================================
-
-		int lastLeagueMatchNumber = allocatedFixtures.stream().mapToInt(AllocatedFixture::matchNumber).max().orElse(0);
-
-		int lastLeagueRoundNumber = allocatedFixtures.stream().mapToInt(AllocatedFixture::roundNumber).max().orElse(0);
-
-		List<PlayoffMatch> playoffMatches = playoffFixtureGenerator.generate(playoffFormat, lastLeagueMatchNumber,
-				lastLeagueRoundNumber);
-
-		// ==========================================
-		// STEP 9B: ALLOCATE PLAYOFF FIXTURES
-		// ==========================================
-
-		List<AllocatedPlayoffFixture> allocatedPlayoffFixtures = playoffFixtureAllocator.allocate(playoffMatches,
-				allocatedFixtures, availableSlots, config);
-
-		// ==========================================
-		// STEP 9C: VALIDATE ALLOCATED PLAYOFF FIXTURES
-		// ==========================================
-
-		playoffFixtureValidator.validate(playoffFormat, allocatedFixtures, allocatedPlayoffFixtures, config);
+		List<AllocatedPlayoffFixture> allocatedPlayoffFixtures = simulationResult.getAllocatedPlayoffFixtures();
 
 		// ==========================================
 		// STEP 10: DELETE PREVIOUS GENERATED DATA
@@ -694,10 +587,6 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	// 11. BUILD SCHEDULE RESPONSE
 	// ==========================================
 
-	// ==========================================
-	// 11. BUILD SCHEDULE RESPONSE
-	// ==========================================
-
 	private MatchScheduleResponse buildScheduleResponse(MatchSchedule schedule) {
 
 		MatchScheduleResponse response = mapper.toResponse(schedule);
@@ -750,6 +639,28 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 		response.setTotalMatches(fixtures.size());
 
 		return response;
+	}
+
+	// ==========================================
+	// BUILD SCHEDULE SIMULATION REQUEST
+	// ==========================================
+
+	private ScheduleSimulationRequest buildSimulationRequest(MatchSchedule schedule,
+			List<TournamentTeam> randomizedTeams, String leagueFormat, PlayoffFormat playoffFormat,
+			long seed, int minimumGap) {
+
+		SchedulingCalendarConfig config = buildCalendarConfig(schedule, minimumGap);
+
+		ScheduleSimulationRequest simulationRequest = new ScheduleSimulationRequest();
+		simulationRequest.setTournamentId(schedule.getTournament().getId());
+		simulationRequest.setRandomSeed(seed);
+		simulationRequest.setRandomizedTeams(randomizedTeams);
+		simulationRequest.setLeagueFormat(leagueFormat);
+		simulationRequest.setOpponentsToSkip(schedule.getOpponentsToSkip());
+		simulationRequest.setPlayoffFormat(playoffFormat);
+		simulationRequest.setCalendarConfig(config);
+
+		return simulationRequest;
 	}
 
 	// ==========================================
@@ -871,207 +782,4 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 		return dates.stream().sorted().map(LocalDate::toString).collect(Collectors.joining(","));
 	}
 
-	// ==========================================
-	// 15. VALIDATE LEAGUE CONFIGURATION
-	// ==========================================
-
-	private String validateLeagueConfiguration(String leagueFormat, Integer opponentsToSkip) {
-
-		if (leagueFormat == null || leagueFormat.isBlank()) {
-			throw new IllegalArgumentException("League format is required.");
-		}
-
-		String normalizedLeagueFormat = leagueFormat.trim().toUpperCase(Locale.ROOT);
-
-		if (opponentsToSkip == null || opponentsToSkip < 0) {
-			throw new IllegalArgumentException("Opponents to skip must be zero or positive.");
-		}
-
-		switch (normalizedLeagueFormat) {
-		case "SINGLE_ROUND_ROBIN":
-		case "DOUBLE_ROUND_ROBIN":
-			if (opponentsToSkip != 0) {
-				throw new IllegalArgumentException(
-						"Opponents to skip must be zero for " + normalizedLeagueFormat + ".");
-			}
-			break;
-
-		case "PARTIAL_ROUND_ROBIN":
-			if (opponentsToSkip < 1) {
-				throw new IllegalArgumentException(
-						"Opponents to skip must be at least 1 " + "for Partial Round Robin.");
-			}
-			break;
-
-		default:
-			throw new IllegalArgumentException("Unsupported league format: " + normalizedLeagueFormat);
-		}
-
-		return normalizedLeagueFormat;
-	}
-
-	// ==========================================
-	// VALIDATE PLAYOFF CONFIGURATION
-	// ==========================================
-
-	private PlayoffFormat validatePlayoffConfiguration(String playoffFormat) {
-
-		return PlayoffFormat.fromValue(playoffFormat);
-	}
-
-	// ==========================================
-	// VALIDATE PLAYOFF TEAM COUNT
-	// ==========================================
-
-	private void validatePlayoffTeamCount(PlayoffFormat playoffFormat, int totalTeams) {
-
-		playoffFormat.validateTeamCount(totalTeams);
-	}
-
-	// ==========================================
-	// 16. VALIDATE PARTIAL ROUND ROBIN TEAM COUNT
-	// ==========================================
-
-	private void validatePartialRoundRobinTeamCount(int totalTeams, Integer opponentsToSkip) {
-
-		if (totalTeams < 3) {
-			throw new IllegalArgumentException(
-					"At least three active teams are required " + "for Partial Round Robin.");
-		}
-
-		if (opponentsToSkip == null || opponentsToSkip < 1) {
-			throw new IllegalArgumentException("Opponents to skip must be at least 1.");
-		}
-
-		int maximumOpponentsToSkip = totalTeams - 2;
-
-		if (opponentsToSkip > maximumOpponentsToSkip) {
-			throw new IllegalArgumentException("Opponents to skip cannot exceed " + maximumOpponentsToSkip + " for "
-					+ totalTeams + " active teams.");
-		}
-
-		int matchesPerTeam = totalTeams - 1 - opponentsToSkip;
-		long totalAppearances = (long) totalTeams * matchesPerTeam;
-
-		if (totalAppearances % 2 != 0) {
-			throw new IllegalArgumentException(
-					"Invalid Partial Round Robin configuration. " + totalTeams + " teams cannot each play "
-							+ matchesPerTeam + " matches equally. " + "Please change the opponents to skip.");
-		}
-	}
-
-	// ==========================================
-	// 17. VALIDATE GENERATED LEAGUE PAIRINGS
-	// ==========================================
-
-	private void validateGeneratedLeaguePairings(List<TournamentTeam> randomizedTeams, List<RoundRobinMatch> matches,
-			String leagueFormat, Integer opponentsToSkip) {
-
-		int totalTeams = randomizedTeams.size();
-
-		// ==========================================
-		// EXPECTED MATCHES PER TEAM
-		// ==========================================
-
-		int expectedMatchesPerTeam = switch (leagueFormat) {
-
-		case "SINGLE_ROUND_ROBIN" -> totalTeams - 1;
-
-		case "DOUBLE_ROUND_ROBIN" -> (totalTeams - 1) * 2;
-
-		case "PARTIAL_ROUND_ROBIN" -> totalTeams - 1 - opponentsToSkip;
-
-		default -> throw new IllegalArgumentException("Unsupported league format: " + leagueFormat);
-		};
-
-		long expectedTotalMatches = (long) totalTeams * expectedMatchesPerTeam / 2;
-
-		// ==========================================
-		// VALIDATE TOTAL FIXTURE COUNT
-		// ==========================================
-
-		if (matches.size() != expectedTotalMatches) {
-
-			throw new IllegalStateException("Invalid generated fixture count. Expected: " + expectedTotalMatches
-					+ ", Actual: " + matches.size());
-		}
-
-		// ==========================================
-		// INITIALIZE TEAM MATCH COUNTS
-		// ==========================================
-
-		Map<UUID, Integer> teamMatchCounts = new HashMap<>();
-
-		Map<String, Integer> pairingCounts = new HashMap<>();
-
-		for (TournamentTeam team : randomizedTeams) {
-
-			teamMatchCounts.put(team.getId(), 0);
-		}
-
-		int maximumMatchesPerPair = "DOUBLE_ROUND_ROBIN".equals(leagueFormat) ? 2 : 1;
-
-		// ==========================================
-		// VALIDATE EACH GENERATED MATCH
-		// ==========================================
-
-		for (RoundRobinMatch match : matches) {
-
-			if (match == null || match.homeTeam() == null || match.awayTeam() == null) {
-
-				throw new IllegalStateException("Generated fixture contains invalid teams.");
-			}
-
-			UUID homeTeamId = match.homeTeam().getId();
-
-			UUID awayTeamId = match.awayTeam().getId();
-
-			// Prevent unknown tournament teams.
-
-			if (!teamMatchCounts.containsKey(homeTeamId) || !teamMatchCounts.containsKey(awayTeamId)) {
-
-				throw new IllegalStateException("Generated fixture references an " + "unknown tournament team.");
-			}
-
-			// Prevent a team playing against itself.
-
-			if (homeTeamId.equals(awayTeamId)) {
-
-				throw new IllegalStateException("A team cannot play against itself: " + homeTeamId);
-			}
-
-			// Count matches for both teams.
-
-			teamMatchCounts.merge(homeTeamId, 1, Integer::sum);
-
-			teamMatchCounts.merge(awayTeamId, 1, Integer::sum);
-
-			// Create a direction-independent pairing key.
-
-			String pairingKey = homeTeamId.compareTo(awayTeamId) < 0 ? homeTeamId + ":" + awayTeamId
-					: awayTeamId + ":" + homeTeamId;
-
-			int pairingCount = pairingCounts.merge(pairingKey, 1, Integer::sum);
-
-			// Prevent duplicate or excessive pairings.
-
-			if (pairingCount > maximumMatchesPerPair) {
-
-				throw new IllegalStateException("Duplicate or excessive league pairing: " + pairingKey);
-			}
-		}
-
-		// ==========================================
-		// VALIDATE MATCH COUNT FOR EVERY TEAM
-		// ==========================================
-
-		for (Map.Entry<UUID, Integer> entry : teamMatchCounts.entrySet()) {
-
-			if (entry.getValue() != expectedMatchesPerTeam) {
-
-				throw new IllegalStateException("Invalid match count for team " + entry.getKey() + ". Expected: "
-						+ expectedMatchesPerTeam + ", Actual: " + entry.getValue());
-			}
-		}
-	}
 }
