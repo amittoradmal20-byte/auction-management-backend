@@ -88,7 +88,7 @@ public final class MatchSchedulePdfFooter extends PdfPageEventHelper {
                     new Phrase(fitTitle(titleWidth), PdfStyleUtil.boldFont(FONT_SIZE, PdfStyleUtil.GOLD_HIGHLIGHT)),
                     left + 8f, textY, 0);
             ColumnText.showTextAligned(canvas, Element.ALIGN_LEFT,
-                    new Phrase("Rising Star Cricket Association Platform", PdfStyleUtil.regularFont(FONT_SIZE, PdfStyleUtil.WHITE)),
+                    new Phrase("Rising Star Sport Association Platform", PdfStyleUtil.regularFont(FONT_SIZE, PdfStyleUtil.WHITE)),
                     left + 8f, textY - 11f, 0);
             ColumnText.showTextAligned(canvas, Element.ALIGN_RIGHT,
                     new Phrase("Generated: " + generatedAt, PdfStyleUtil.regularFont(FONT_SIZE, PdfStyleUtil.WHITE)),
