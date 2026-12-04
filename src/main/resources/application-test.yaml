@@ -1,20 +1,55 @@
+# ==========================================
+# 1. TEST DATABASE CONFIGURATION
+# ==========================================
 spring:
-  application:
-    name: auction-management-backend
-
   datasource:
-    url: jdbc:postgresql://localhost:5433/auction_ai
-    username: postgres
-    password: welcome
+    url: jdbc:postgresql://localhost:5433/auction_ai_test
+    username: ${AUCTION_TEST_DB_USERNAME:postgres}
+    password: ${AUCTION_TEST_DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
+  # ==========================================
+  # 2. JPA AND HIBERNATE CONFIGURATION
+  # ==========================================
   jpa:
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
+    show-sql: false
     properties:
       hibernate:
         format_sql: true
 
+  # ==========================================
+  # 3. FLYWAY CONFIGURATION
+  # ==========================================
   flyway:
     enabled: true
+    locations: classpath:db/migration
+    clean-disabled: true
+
+# ==========================================
+# 4. TEST IMAGE STORAGE CONFIGURATION
+# ==========================================
+app:
+  storage:
+    upload-dir: ./target/test-uploads
+
+# ==========================================
+# 5. TEST SECURITY CONFIGURATION
+# ==========================================
+security:
+  jwt:
+    secret: 'TestOnlyAuctionIntegrationSecret2026NeverUseInProduction1234567890'
+
+# ==========================================
+# 6. TEST LOGGING CONFIGURATION
+# ==========================================
+logging:
+  level:
+    root: INFO
+    com.auction: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.orm.jdbc.bind: 'OFF'
+    org.springframework.transaction: DEBUG
+  file:
+    name: target/test-logs/auction-management.log

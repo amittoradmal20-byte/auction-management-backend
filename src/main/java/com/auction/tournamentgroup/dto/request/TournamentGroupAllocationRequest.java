@@ -1,0 +1,45 @@
+package com.auction.tournamentgroup.dto.request;
+
+import java.util.List;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Min;
+
+import lombok.Getter;
+import lombok.Setter;
+import lombok.NoArgsConstructor;
+
+@Getter
+@Setter
+@NoArgsConstructor
+public class TournamentGroupAllocationRequest {
+
+    // ==========================================
+    // 1. EXPECTED VERSION
+    // ==========================================
+    @NotNull
+    @Min(0)
+    private Long expectedVersion;
+
+    // ==========================================
+    // 2. COMPLETE MANUAL ALLOCATION
+    // ==========================================
+    @NotNull
+    private List<@NotNull @Valid TournamentGroupAllocationItemRequest> groups;
+
+	public Long getExpectedVersion() {
+		return expectedVersion;
+	}
+
+	public void setExpectedVersion(Long expectedVersion) {
+		this.expectedVersion = expectedVersion;
+	}
+
+	public List<TournamentGroupAllocationItemRequest> getGroups() {
+		return groups;
+	}
+
+	public void setGroups(List<TournamentGroupAllocationItemRequest> groups) {
+		this.groups = groups;
+	}
+}

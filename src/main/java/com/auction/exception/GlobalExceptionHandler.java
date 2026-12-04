@@ -1,4 +1,3 @@
-
 package com.auction.exception;
 
 import java.time.LocalDateTime;
@@ -10,6 +9,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -22,6 +22,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import org.springframework.web.server.ResponseStatusException;
 
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
@@ -356,6 +358,52 @@ public class GlobalExceptionHandler {
                 .body(buildError(
                         HttpStatus.BAD_REQUEST,
                         message,
+                        request));
+    }
+
+    // ==========================================
+    // RESPONSE STATUS EXCEPTION
+    // ==========================================
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> handleResponseStatusException(
+            ResponseStatusException ex,
+            HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+
+        String message = status.is5xxServerError()
+                ? "An unexpected error occurred. Please try again later."
+                : (ex.getReason() != null
+                        ? ex.getReason() : status.getReasonPhrase());
+
+        log.warn("Response status exception. URI='{}', Status={}",
+                request.getRequestURI(), status.value());
+
+        return ResponseEntity.status(status)
+                .headers(ex.getHeaders())
+                .body(buildError(status, message, request));
+    }
+
+    // ==========================================
+    // OPTIMISTIC LOCKING CONFLICT - 409
+    // ==========================================
+
+    @ExceptionHandler({OptimisticLockingFailureException.class,
+            jakarta.persistence.OptimisticLockException.class})
+    public ResponseEntity<ErrorResponse> handleOptimisticLockingConflict(
+            Exception ex,
+            HttpServletRequest request) {
+
+        log.warn("Concurrent update conflict. URI='{}'",
+                request.getRequestURI());
+
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(buildError(HttpStatus.CONFLICT,
+                        "The resource has changed. Refresh and try again.",
                         request));
     }
 
