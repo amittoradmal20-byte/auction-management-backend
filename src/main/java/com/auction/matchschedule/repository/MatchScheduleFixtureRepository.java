@@ -1,4 +1,3 @@
-
 package com.auction.matchschedule.repository;
 
 import java.time.LocalDate;
@@ -58,6 +57,48 @@ public interface MatchScheduleFixtureRepository
     // Delete fixtures when regenerating a DRAFT schedule
     void deleteByMatchScheduleId(
             UUID matchScheduleId
+    );
+
+    // ==========================================
+    // 1. GROUP-WISE FIXTURE RETRIEVAL
+    // ==========================================
+
+    List<MatchScheduleFixture>
+            findByMatchSchedule_IdAndTournamentGroup_IdOrderByMatchNumberAsc(
+                    UUID matchScheduleId,
+                    UUID tournamentGroupId
+            );
+
+    // ==========================================
+    // 2. STAGE-WISE FIXTURE RETRIEVAL
+    // ==========================================
+
+    // Use MatchStage.name() because the entity stores matchStage as String.
+    List<MatchScheduleFixture>
+            findByMatchSchedule_IdAndMatchStageOrderByMatchNumberAsc(
+                    UUID matchScheduleId,
+                    String matchStage
+            );
+
+    // Pass LEAGUE to retrieve non-league (playoff) fixtures.
+    List<MatchScheduleFixture>
+            findByMatchSchedule_IdAndMatchStageNotOrderByMatchNumberAsc(
+                    UUID matchScheduleId,
+                    String matchStage
+            );
+
+    // ==========================================
+    // 3. STAGE COUNTS AND EXISTENCE CHECKS
+    // ==========================================
+
+    long countByMatchSchedule_IdAndMatchStage(
+            UUID matchScheduleId,
+            String matchStage
+    );
+
+    boolean existsByMatchSchedule_IdAndMatchStageNot(
+            UUID matchScheduleId,
+            String matchStage
     );
 
 }
