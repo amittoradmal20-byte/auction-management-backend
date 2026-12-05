@@ -11,6 +11,16 @@ public enum MatchStage {
     LEAGUE("League", false),
 
     // ==========================================
+    // DYNAMIC KNOCKOUT STAGES
+    // ==========================================
+
+    ROUND_OF_32("Round of 32", true),
+
+    ROUND_OF_16("Round of 16", true),
+
+    QUARTERFINAL("Quarterfinal", true),
+
+    // ==========================================
     // SEMIFINAL STAGES
     // ==========================================
 

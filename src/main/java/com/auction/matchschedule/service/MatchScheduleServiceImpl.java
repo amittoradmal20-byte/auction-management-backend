@@ -18,12 +18,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.auction.matchschedule.dto.request.MatchScheduleCreateRequest;
 import com.auction.matchschedule.dto.request.MatchScheduleGenerateRequest;
+import com.auction.matchschedule.dto.request.MatchScheduleKnockoutConfigRequest;
+import com.auction.matchschedule.dto.request.MatchScheduleStageRestConfigRequest;
 import com.auction.matchschedule.dto.response.MatchScheduleFixtureResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleGenerationResponse;
+import com.auction.matchschedule.dto.response.MatchScheduleKnockoutConfigResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleTeamDrawResponse;
 
 import com.auction.matchschedule.engine.RandomTeamDrawGenerator;
+import com.auction.matchschedule.service.support.GroupScheduleFixturePersistenceService;
 import com.auction.matchschedule.engine.SchedulingCalendarConfig;
 import com.auction.matchschedule.engine.ScheduleSimulationEngine;
 import com.auction.matchschedule.engine.ScheduleSimulationRequest;
@@ -34,9 +38,19 @@ import com.auction.matchschedule.engine.CalendarFixtureAllocator.AllocatedFixtur
 import com.auction.matchschedule.entity.MatchSchedule;
 import com.auction.matchschedule.entity.MatchScheduleExcludedDate;
 import com.auction.matchschedule.entity.MatchScheduleFixture;
+import com.auction.matchschedule.entity.MatchScheduleKnockoutConfig;
+import com.auction.matchschedule.entity.MatchScheduleStageRestConfig;
 import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 
+import com.auction.matchschedule.enums.MatchFixtureStatus;
 import com.auction.matchschedule.enums.MatchScheduleStatus;
+import com.auction.matchschedule.enums.CompetitionFormat;
+import com.auction.matchschedule.enums.KnockoutMappingStatus;
+import com.auction.matchschedule.service.support.MatchScheduleGroupLockingService;
+import com.auction.matchschedule.service.support.MatchScheduleGroupUnlockingService;
+import com.auction.matchschedule.validator.MatchScheduleGroupConfigurationValidator.ValidatedGroupConfiguration;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import com.auction.matchschedule.enums.MatchStage;
 import com.auction.matchschedule.enums.SchedulingType;
 
@@ -45,6 +59,8 @@ import com.auction.matchschedule.mapper.MatchScheduleMapper;
 import com.auction.matchschedule.repository.MatchScheduleExcludedDateRepository;
 import com.auction.matchschedule.repository.MatchScheduleFixtureRepository;
 import com.auction.matchschedule.repository.MatchScheduleRepository;
+import com.auction.matchschedule.repository.MatchScheduleKnockoutConfigRepository;
+import com.auction.matchschedule.repository.MatchScheduleStageRestConfigRepository;
 import com.auction.matchschedule.repository.MatchScheduleTeamDrawRepository;
 
 import com.auction.matchschedule.validator.MatchScheduleConfigurationValidator;
@@ -60,726 +76,952 @@ import com.auction.matchschedule.engine.PlayoffFixtureAllocator.AllocatedPlayoff
 @Transactional
 public class MatchScheduleServiceImpl implements MatchScheduleService {
 
-	// ==========================================
-	// REPOSITORIES
-	// ==========================================
+        // ==========================================
+        // REPOSITORIES
+        // ==========================================
+
+        private final MatchScheduleRepository scheduleRepository;
+        private final MatchScheduleFixtureRepository fixtureRepository;
+        private final MatchScheduleTeamDrawRepository teamDrawRepository;
+        private final MatchScheduleExcludedDateRepository excludedDateRepository;
+        private final MatchScheduleStageRestConfigRepository stageRestConfigRepository;
+        private final MatchScheduleKnockoutConfigRepository knockoutConfigRepository;
+        private final TournamentRepository tournamentRepository;
+
+        // ==========================================
+        // MAPPER
+        // ==========================================
+
+        private final MatchScheduleMapper mapper;
+
+        // ==========================================
+        // SCHEDULING ENGINES
+        // ==========================================
+
+        private final RandomTeamDrawGenerator randomTeamDrawGenerator;
+
+        private final ScheduleSimulationEngine scheduleSimulationEngine;
+        private final GroupMatchScheduleService groupMatchScheduleService;
+        private final GroupScheduleFixturePersistenceService groupFixturePersistenceService;
+
+        // ==========================================
+        // VALIDATORS
+        // ==========================================
+
+        private final MatchScheduleConfigurationValidator configurationValidator;
+        private final MatchScheduleGroupLockingService groupLockingService;
+        private final MatchScheduleGroupUnlockingService groupUnlockingService;
+
+        // ==========================================
+        // CONSTRUCTOR
+        // ==========================================
+
+        public MatchScheduleServiceImpl(MatchScheduleRepository scheduleRepository,
+                        MatchScheduleFixtureRepository fixtureRepository, MatchScheduleTeamDrawRepository teamDrawRepository,
+                        MatchScheduleExcludedDateRepository excludedDateRepository, TournamentRepository tournamentRepository,
+                        MatchScheduleMapper mapper, RandomTeamDrawGenerator randomTeamDrawGenerator,
+                        ScheduleSimulationEngine scheduleSimulationEngine,
+                        MatchScheduleConfigurationValidator configurationValidator,
+                        MatchScheduleGroupLockingService groupLockingService,
+                        MatchScheduleStageRestConfigRepository stageRestConfigRepository,
+                        MatchScheduleKnockoutConfigRepository knockoutConfigRepository,
+                        MatchScheduleGroupUnlockingService groupUnlockingService,
+                        GroupMatchScheduleService groupMatchScheduleService,
+                        GroupScheduleFixturePersistenceService groupFixturePersistenceService) {
 
-	private final MatchScheduleRepository scheduleRepository;
-	private final MatchScheduleFixtureRepository fixtureRepository;
-	private final MatchScheduleTeamDrawRepository teamDrawRepository;
-	private final MatchScheduleExcludedDateRepository excludedDateRepository;
-	private final TournamentRepository tournamentRepository;
+                this.scheduleRepository = scheduleRepository;
+                this.fixtureRepository = fixtureRepository;
+                this.teamDrawRepository = teamDrawRepository;
+                this.excludedDateRepository = excludedDateRepository;
+                this.tournamentRepository = tournamentRepository;
+                this.mapper = mapper;
 
-	// ==========================================
-	// MAPPER
-	// ==========================================
+                this.randomTeamDrawGenerator = randomTeamDrawGenerator;
 
-	private final MatchScheduleMapper mapper;
+                this.scheduleSimulationEngine = scheduleSimulationEngine;
+                this.groupMatchScheduleService = groupMatchScheduleService;
+                this.groupFixturePersistenceService = groupFixturePersistenceService;
+                this.configurationValidator = configurationValidator;
+                this.groupLockingService = groupLockingService;
+                this.groupUnlockingService = groupUnlockingService;
+                this.stageRestConfigRepository = stageRestConfigRepository;
+                this.knockoutConfigRepository = knockoutConfigRepository;
+        }
 
-	// ==========================================
-	// SCHEDULING ENGINES
-	// ==========================================
+        // ==========================================
+        // 1. CREATE DRAFT SCHEDULE
+        // ==========================================
 
-	private final RandomTeamDrawGenerator randomTeamDrawGenerator;
+        @Override
+        public MatchScheduleResponse createSchedule(MatchScheduleCreateRequest request) {
 
-	private final ScheduleSimulationEngine scheduleSimulationEngine;
+                configurationValidator.validateScheduleConfiguration(request);
 
-	// ==========================================
-	// VALIDATORS
-	// ==========================================
+                // ==========================================
+                // VALIDATE LEAGUE CONFIGURATION
+                // ==========================================
 
-	private final MatchScheduleConfigurationValidator configurationValidator;
+                String normalizedLeagueFormat = configurationValidator.validateLeagueConfiguration(request.getLeagueFormat(),
+                                request.getOpponentsToSkip());
 
-	// ==========================================
-	// CONSTRUCTOR
-	// ==========================================
+                // ==========================================
+                // VALIDATE PLAYOFF CONFIGURATION
+                // ==========================================
 
-	public MatchScheduleServiceImpl(MatchScheduleRepository scheduleRepository,
-			MatchScheduleFixtureRepository fixtureRepository, MatchScheduleTeamDrawRepository teamDrawRepository,
-			MatchScheduleExcludedDateRepository excludedDateRepository, TournamentRepository tournamentRepository,
-			MatchScheduleMapper mapper, RandomTeamDrawGenerator randomTeamDrawGenerator,
-			ScheduleSimulationEngine scheduleSimulationEngine,
-			MatchScheduleConfigurationValidator configurationValidator) {
+                PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(request.getPlayoffFormat());
 
-		this.scheduleRepository = scheduleRepository;
-		this.fixtureRepository = fixtureRepository;
-		this.teamDrawRepository = teamDrawRepository;
-		this.excludedDateRepository = excludedDateRepository;
-		this.tournamentRepository = tournamentRepository;
-		this.mapper = mapper;
+                // Acquire the tournament lock before loading the group configuration.
+                ValidatedGroupConfiguration validatedGroup = groupLockingService.lockForScheduleCreation(request);
 
-		this.randomTeamDrawGenerator = randomTeamDrawGenerator;
+                Tournament tournament = tournamentRepository.findById(request.getTournamentId())
+                                .orElseThrow(() -> new IllegalArgumentException("Tournament not found: " + request.getTournamentId()));
 
-		this.scheduleSimulationEngine = scheduleSimulationEngine;
-		this.configurationValidator = configurationValidator;
-	}
+                MatchSchedule schedule = new MatchSchedule();
 
-	// ==========================================
-	// 1. CREATE DRAFT SCHEDULE
-	// ==========================================
+                schedule.setTournament(tournament);
+                schedule.setName(request.getName());
 
-	@Override
-	public MatchScheduleResponse createSchedule(MatchScheduleCreateRequest request) {
+                schedule.setSchedulingType(request.getSchedulingType().name());
 
-		configurationValidator.validateScheduleConfiguration(request);
+                schedule.setLeagueFormat(normalizedLeagueFormat);
+                schedule.setOpponentsToSkip(request.getOpponentsToSkip());
+                // ==========================================
+                // PLAYOFF CONFIGURATION
+                // ==========================================
 
-		// ==========================================
-		// VALIDATE LEAGUE CONFIGURATION
-		// ==========================================
+                schedule.setPlayoffFormat(playoffFormat.name());
 
-		String normalizedLeagueFormat = configurationValidator.validateLeagueConfiguration(request.getLeagueFormat(),
-				request.getOpponentsToSkip());
+                schedule.setQualifyingTeamCount(playoffFormat.isDynamic()
+                ? playoffFormat.getQualifyingTeamCount(request.getQualifyingTeamCount())
+                : playoffFormat.getQualifyingTeamCount());
 
-		// ==========================================
-		// VALIDATE PLAYOFF CONFIGURATION
-		// ==========================================
+        // ==========================================
+        // COMPETITION AND GROUP CONFIGURATION
+        // ==========================================
+        schedule.setCompetitionFormat(request.getCompetitionFormat());
+        if (validatedGroup != null) {
+            schedule.setGroupConfiguration(validatedGroup.configuration());
+            schedule.setGroupConfigurationVersion(validatedGroup.configuration().getVersion());
+        }
+        schedule.setQualificationMethod(request.getQualificationMethod());
+        schedule.setQualifiersPerGroup(request.getQualifiersPerGroup());
+        schedule.setStageSpecificRestEnabled(request.getStageSpecificRestEnabled());
+        schedule.setLeagueToKnockoutGapMinutes(request.getLeagueToKnockoutGapMinutes());
 
-		PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(request.getPlayoffFormat());
+                schedule.setStartDate(request.getStartDate());
+                schedule.setEndDate(request.getEndDate());
 
-		Tournament tournament = tournamentRepository.findById(request.getTournamentId())
-				.orElseThrow(() -> new IllegalArgumentException("Tournament not found: " + request.getTournamentId()));
+                schedule.setAllowedDaysOfWeek(serializeDays(request.getAllowedDaysOfWeek()));
 
-		MatchSchedule schedule = new MatchSchedule();
+                schedule.setSelectedDates(serializeDates(request.getSelectedDates()));
 
-		schedule.setTournament(tournament);
-		schedule.setName(request.getName());
+                schedule.setDailyStartTime(request.getDailyStartTime());
+                schedule.setDailyEndTime(request.getDailyEndTime());
 
-		schedule.setSchedulingType(request.getSchedulingType().name());
+                schedule.setMatchDurationMinutes(request.getMatchDurationMinutes());
 
-		schedule.setLeagueFormat(normalizedLeagueFormat);
-		schedule.setOpponentsToSkip(request.getOpponentsToSkip());
-		// ==========================================
-		// PLAYOFF CONFIGURATION
-		// ==========================================
+                schedule.setBreakBetweenMatchesMinutes(request.getBreakBetweenMatchesMinutes());
 
-		schedule.setPlayoffFormat(playoffFormat.name());
+                schedule.setMinimumRestMinutes(request.getMinimumRestMinutes());
 
-		schedule.setQualifyingTeamCount(playoffFormat.getQualifyingTeamCount());
+                schedule.setMinimumMatchesBetweenAppearances(request.getMinimumMatchesBetweenAppearances());
 
-		schedule.setStartDate(request.getStartDate());
-		schedule.setEndDate(request.getEndDate());
+                schedule.setMaxMatchesPerTeamPerDay(request.getMaxMatchesPerTeamPerDay());
 
-		schedule.setAllowedDaysOfWeek(serializeDays(request.getAllowedDaysOfWeek()));
+                schedule.setNumberOfGrounds(request.getNumberOfGrounds());
 
-		schedule.setSelectedDates(serializeDates(request.getSelectedDates()));
+                schedule.setRandomSeed(
+                                request.getRandomSeed() != null ? request.getRandomSeed() : ThreadLocalRandom.current().nextLong());
 
-		schedule.setDailyStartTime(request.getDailyStartTime());
-		schedule.setDailyEndTime(request.getDailyEndTime());
+                schedule.setGenerationNumber(1);
+                schedule.setStatus(MatchScheduleStatus.DRAFT);
 
-		schedule.setMatchDurationMinutes(request.getMatchDurationMinutes());
+                MatchSchedule saved = scheduleRepository.save(schedule);
 
-		schedule.setBreakBetweenMatchesMinutes(request.getBreakBetweenMatchesMinutes());
+                if (request.getExcludedDates() != null) {
 
-		schedule.setMinimumRestMinutes(request.getMinimumRestMinutes());
+                        for (LocalDate date : request.getExcludedDates()) {
 
-		schedule.setMinimumMatchesBetweenAppearances(request.getMinimumMatchesBetweenAppearances());
+                                MatchScheduleExcludedDate excluded = new MatchScheduleExcludedDate();
 
-		schedule.setMaxMatchesPerTeamPerDay(request.getMaxMatchesPerTeamPerDay());
+                                excluded.setMatchSchedule(saved);
+                                excluded.setExcludedDate(date);
 
-		schedule.setNumberOfGrounds(request.getNumberOfGrounds());
+                                excludedDateRepository.save(excluded);
+                        }
+                }
 
-		schedule.setRandomSeed(
-				request.getRandomSeed() != null ? request.getRandomSeed() : ThreadLocalRandom.current().nextLong());
+                persistStageRestConfigs(saved, request);
+                persistKnockoutConfig(saved, request);
 
-		schedule.setGenerationNumber(1);
-		schedule.setStatus(MatchScheduleStatus.DRAFT);
+                return buildScheduleResponse(saved);
+        }
 
-		MatchSchedule saved = scheduleRepository.save(schedule);
+        // ==========================================
+        // 1A. PERSIST STAGE-SPECIFIC REST CONFIGURATION
+        // ==========================================
 
-		if (request.getExcludedDates() != null) {
+        private void persistStageRestConfigs(MatchSchedule schedule, MatchScheduleCreateRequest request) {
 
-			for (LocalDate date : request.getExcludedDates()) {
+                // The request has already passed stage-specific rest validation.
+                if (!Boolean.TRUE.equals(request.getStageSpecificRestEnabled())
+                                || request.getStageRestConfigs().isEmpty()) {
+                        return;
+                }
 
-				MatchScheduleExcludedDate excluded = new MatchScheduleExcludedDate();
+                List<MatchScheduleStageRestConfig> configs = new ArrayList<>();
 
-				excluded.setMatchSchedule(saved);
-				excluded.setExcludedDate(date);
+                for (MatchScheduleStageRestConfigRequest rule : request.getStageRestConfigs()) {
+                        MatchScheduleStageRestConfig config = new MatchScheduleStageRestConfig();
+                        config.setMatchSchedule(schedule);
+                        config.setMatchStage(rule.getMatchStage());
+                        config.setMinimumRestMinutes(rule.getMinimumRestMinutes());
+                        configs.add(config);
+                }
 
-				excludedDateRepository.save(excluded);
-			}
-		}
+                stageRestConfigRepository.saveAll(configs);
+        }
 
-		return buildScheduleResponse(saved);
-	}
+        // ==========================================
+        // 1B. PERSIST INITIAL KNOCKOUT CONFIGURATION
+        // ==========================================
 
-	// ==========================================
-	// 2. GET SCHEDULE BY ID
-	// ==========================================
+        private void persistKnockoutConfig(MatchSchedule schedule, MatchScheduleCreateRequest request) {
 
-	@Override
-	@Transactional(readOnly = true)
-	public MatchScheduleResponse getScheduleById(UUID scheduleId) {
+                if (schedule.getCompetitionFormat() != CompetitionFormat.GROUP_BASED_LEAGUE
+                                || !PlayoffFormat.SINGLE_ELIMINATION.name().equals(schedule.getPlayoffFormat())) {
+                        return;
+                }
 
-		MatchSchedule schedule = findSchedule(scheduleId);
+                // Required mapping preferences have already passed request validation.
+                MatchScheduleKnockoutConfigRequest rule = request.getKnockoutConfig();
+                MatchScheduleKnockoutConfig config = new MatchScheduleKnockoutConfig();
+                config.setMatchSchedule(schedule);
+                config.setMappingMethod(rule.getMappingMethod());
+                config.setMappingTiming(rule.getMappingTiming());
+                config.setAvoidSameGroupInFirstRound(rule.getAvoidSameGroupInFirstRound());
+                config.setMappingStatus(KnockoutMappingStatus.PENDING);
+                config.setRandomSeed(null);
+                config.setConfirmedBy(null);
+                config.setConfirmedAt(null);
 
-		return buildScheduleResponse(schedule);
-	}
+                knockoutConfigRepository.save(config);
+        }
 
-	// ==========================================
-	// 3. GET SCHEDULES BY TOURNAMENT
-	// ==========================================
+        // ==========================================
+        // 2. GET SCHEDULE BY ID
+        // ==========================================
 
-	@Override
-	@Transactional(readOnly = true)
-	public List<MatchScheduleResponse> getSchedulesByTournament(UUID tournamentId) {
+        @Override
+        @Transactional(readOnly = true)
+        public MatchScheduleResponse getScheduleById(UUID scheduleId) {
 
-		return scheduleRepository.findByTournamentIdOrderByCreatedAtDesc(tournamentId).stream()
-				.map(this::buildScheduleResponse).toList();
-	}
+                MatchSchedule schedule = findSchedule(scheduleId);
 
-	// ==========================================
-	// 4. GENERATE / REGENERATE SCHEDULE
-	// ==========================================
+                return buildScheduleResponse(schedule);
+        }
 
-	@Override
-	public MatchScheduleGenerationResponse generateSchedule(UUID scheduleId, MatchScheduleGenerateRequest request) {
+        // ==========================================
+        // 3. GET SCHEDULES BY TOURNAMENT
+        // ==========================================
 
-		MatchSchedule schedule = findSchedule(scheduleId);
+        @Override
+        @Transactional(readOnly = true)
+        public List<MatchScheduleResponse> getSchedulesByTournament(UUID tournamentId) {
 
-		// Only draft schedules can be generated.
-		if (schedule.getStatus() != MatchScheduleStatus.DRAFT) {
-			throw new IllegalStateException("Only DRAFT schedules can be generated.");
-		}
+                return scheduleRepository.findByTournamentIdOrderByCreatedAtDesc(tournamentId).stream()
+                                .map(this::buildScheduleResponse).toList();
+        }
 
-		boolean regenerate = request != null && Boolean.TRUE.equals(request.getRegenerate());
+        // ==========================================
+        // 4. GENERATE / REGENERATE SCHEDULE
+        // ==========================================
 
-		long existingFixtures = fixtureRepository.countByMatchScheduleId(scheduleId);
+        @Override
+        public MatchScheduleGenerationResponse generateSchedule(UUID scheduleId, MatchScheduleGenerateRequest request) {
 
-		long existingDraws = teamDrawRepository.countByMatchScheduleId(scheduleId);
+                // Serialize generation and deletion for the same tournament.
+                lockTournamentForSchedule(scheduleId);
+                MatchSchedule schedule = findSchedule(scheduleId);
 
-		boolean hasExistingData = existingFixtures > 0 || existingDraws > 0;
+                boolean groupBased = schedule.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE;
 
-		if (hasExistingData && !regenerate) {
-			throw new IllegalStateException(
-					"This schedule already has generated data. " + "Set regenerate=true to replace it.");
-		}
+                // Standard engine does not enforce positive stage-specific rest rules.
+                if (!groupBased && Boolean.TRUE.equals(schedule.getStageSpecificRestEnabled())
+                        && ((schedule.getLeagueToKnockoutGapMinutes() != null
+                                && schedule.getLeagueToKnockoutGapMinutes() > 0)
+                            || stageRestConfigRepository.findByMatchSchedule_Id(scheduleId)
+                                    .stream().anyMatch(rule -> rule.getMinimumRestMinutes() > 0))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                "Stage-specific rest enforcement is not available for standard scheduling yet.");
+                }
 
-		// ==========================================
-		// STEP 1: RESOLVE GENERATION SETTINGS
-		// ==========================================
+                // Only draft schedules can be generated.
+                if (schedule.getStatus() != MatchScheduleStatus.DRAFT) {
+                        throw new IllegalStateException("Only DRAFT schedules can be generated.");
+                }
 
-		long seed = request != null && request.getRandomSeed() != null ? request.getRandomSeed()
-				: schedule.getRandomSeed();
+                boolean regenerate = request != null && Boolean.TRUE.equals(request.getRegenerate());
 
-		Integer minimumGap = schedule.getMinimumMatchesBetweenAppearances();
+                long existingFixtures = fixtureRepository.countByMatchScheduleId(scheduleId);
 
-		if (request != null && request.getMinimumMatchesBetweenAppearances() != null) {
-			minimumGap = request.getMinimumMatchesBetweenAppearances();
-		}
+                long existingDraws = teamDrawRepository.countByMatchScheduleId(scheduleId);
 
-		configurationValidator.validateMinimumMatchGap(minimumGap);
+                boolean hasExistingData = existingFixtures > 0 || existingDraws > 0;
 
-		// ==========================================
-		// STEP 1A: VALIDATE LEAGUE CONFIGURATION
-		// ==========================================
+                if (hasExistingData && !regenerate) {
+                        throw new IllegalStateException(
+                                        "This schedule already has generated data. " + "Set regenerate=true to replace it.");
+                }
 
-		String leagueFormat = configurationValidator.validateLeagueConfiguration(schedule.getLeagueFormat(), schedule.getOpponentsToSkip());
+                // ==========================================
+                // STEP 1: RESOLVE GENERATION SETTINGS
+                // ==========================================
 
-		// ==========================================
-		// STEP 1B: VALIDATE PLAYOFF CONFIGURATION
-		// ==========================================
+                long seed = request != null && request.getRandomSeed() != null ? request.getRandomSeed()
+                                : schedule.getRandomSeed();
 
-		PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(schedule.getPlayoffFormat());
+                Integer minimumGap = schedule.getMinimumMatchesBetweenAppearances();
 
-		// Validate saved qualifying team count.
+                if (request != null && request.getMinimumMatchesBetweenAppearances() != null) {
+                        minimumGap = request.getMinimumMatchesBetweenAppearances();
+                }
 
-		if (!Integer.valueOf(playoffFormat.getQualifyingTeamCount()).equals(schedule.getQualifyingTeamCount())) {
+                configurationValidator.validateMinimumMatchGap(minimumGap);
 
-			throw new IllegalStateException(
-					"Invalid qualifying team count for playoff format: " + playoffFormat.name());
-		}
+                // ==========================================
+                // STEP 1G: GROUP-BASED GENERATION
+                // ==========================================
+                if (groupBased) {
+                        return generateGroupSchedule(schedule, seed, minimumGap, hasExistingData && regenerate);
+                }
 
-		// ==========================================
-		// STEP 2: RANDOM TEAM DRAW
-		// ==========================================
 
-		List<TournamentTeam> randomizedTeams = randomTeamDrawGenerator
-				.generateRandomDraw(schedule.getTournament().getId(), seed);
+                // ==========================================
+                // STEP 1A: VALIDATE LEAGUE CONFIGURATION
+                // ==========================================
 
-		// ==========================================
-		// STEP 2A: VALIDATE PARTIAL ROUND ROBIN
-		// ==========================================
+                String leagueFormat = configurationValidator.validateLeagueConfiguration(schedule.getLeagueFormat(), schedule.getOpponentsToSkip());
 
-		// Validate against the actual active tournament teams.
+                // ==========================================
+                // STEP 1B: VALIDATE PLAYOFF CONFIGURATION
+                // ==========================================
 
-		if ("PARTIAL_ROUND_ROBIN".equals(leagueFormat)) {
+                PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(schedule.getPlayoffFormat());
 
-			configurationValidator.validatePartialRoundRobinTeamCount(randomizedTeams.size(), schedule.getOpponentsToSkip());
-		}
+                // Validate saved qualifying team count.
 
-		// ==========================================
-		// STEP 2B: VALIDATE PLAYOFF TEAM COUNT
-		// ==========================================
+                if (!Integer.valueOf(playoffFormat.getQualifyingTeamCount()).equals(schedule.getQualifyingTeamCount())) {
 
-		configurationValidator.validatePlayoffTeamCount(playoffFormat, randomizedTeams.size());
+                        throw new IllegalStateException(
+                                        "Invalid qualifying team count for playoff format: " + playoffFormat.name());
+                }
 
-		// ==========================================
-		// STEP 3: BUILD SIMULATION REQUEST
-		// ==========================================
+                // ==========================================
+                // STEP 2: RANDOM TEAM DRAW
+                // ==========================================
 
-		ScheduleSimulationRequest simulationRequest = buildSimulationRequest(schedule, randomizedTeams,
-				leagueFormat, playoffFormat, seed, minimumGap);
+                List<TournamentTeam> randomizedTeams = randomTeamDrawGenerator
+                                .generateRandomDraw(schedule.getTournament().getId(), seed);
 
-		// ==========================================
-		// STEP 4: SIMULATE COMPLETE MATCH SCHEDULE
-		// ==========================================
+                // ==========================================
+                // STEP 2A: VALIDATE PARTIAL ROUND ROBIN
+                // ==========================================
 
-		ScheduleSimulationResult simulationResult = scheduleSimulationEngine.simulate(simulationRequest);
+                // Validate against the actual active tournament teams.
 
-		// ==========================================
-		// STEP 5: EXTRACT VALIDATED LEAGUE FIXTURES
-		// ==========================================
+                if ("PARTIAL_ROUND_ROBIN".equals(leagueFormat)) {
 
-		List<AllocatedFixture> allocatedFixtures = simulationResult.getAllocatedFixtures();
+                        configurationValidator.validatePartialRoundRobinTeamCount(randomizedTeams.size(), schedule.getOpponentsToSkip());
+                }
 
-		// ==========================================
-		// STEP 6: EXTRACT VALIDATED PLAYOFF FIXTURES
-		// ==========================================
+                // ==========================================
+                // STEP 2B: VALIDATE PLAYOFF TEAM COUNT
+                // ==========================================
 
-		List<AllocatedPlayoffFixture> allocatedPlayoffFixtures = simulationResult.getAllocatedPlayoffFixtures();
+                configurationValidator.validatePlayoffTeamCount(playoffFormat, randomizedTeams.size());
 
-		// ==========================================
-		// STEP 10: DELETE PREVIOUS GENERATED DATA
-		// ==========================================
+                // ==========================================
+                // STEP 3: BUILD SIMULATION REQUEST
+                // ==========================================
 
-		// Generation and replacement happen in the
-		// same transaction. A failure rolls back changes.
+                ScheduleSimulationRequest simulationRequest = buildSimulationRequest(schedule, randomizedTeams,
+                                leagueFormat, playoffFormat, seed, minimumGap);
 
-		if (hasExistingData && regenerate) {
+                // ==========================================
+                // STEP 4: SIMULATE COMPLETE MATCH SCHEDULE
+                // ==========================================
 
-			fixtureRepository.deleteByMatchScheduleId(scheduleId);
+                ScheduleSimulationResult simulationResult = scheduleSimulationEngine.simulate(simulationRequest);
 
-			teamDrawRepository.deleteByMatchScheduleId(scheduleId);
+                // ==========================================
+                // STEP 5: EXTRACT VALIDATED LEAGUE FIXTURES
+                // ==========================================
 
-			// Ensure deletions are executed before
-			// inserting replacement rows.
-			fixtureRepository.flush();
-			teamDrawRepository.flush();
-		}
+                List<AllocatedFixture> allocatedFixtures = simulationResult.getAllocatedFixtures();
 
-		// ==========================================
-		// STEP 11: SAVE RANDOMIZED TEAM DRAWS
-		// ==========================================
+                // ==========================================
+                // STEP 6: EXTRACT VALIDATED PLAYOFF FIXTURES
+                // ==========================================
 
-		List<MatchScheduleTeamDraw> draws = new ArrayList<>();
+                List<AllocatedPlayoffFixture> allocatedPlayoffFixtures = simulationResult.getAllocatedPlayoffFixtures();
 
-		for (int i = 0; i < randomizedTeams.size(); i++) {
+                // ==========================================
+                // STEP 10: DELETE PREVIOUS GENERATED DATA
+                // ==========================================
 
-			MatchScheduleTeamDraw draw = new MatchScheduleTeamDraw();
+                // Generation and replacement happen in the
+                // same transaction. A failure rolls back changes.
 
-			draw.setMatchSchedule(schedule);
+                if (hasExistingData && regenerate) {
 
-			draw.setTournamentTeam(randomizedTeams.get(i));
+                        fixtureRepository.deleteByMatchScheduleId(scheduleId);
 
-			draw.setRandomNumber(i + 1);
+                        teamDrawRepository.deleteByMatchScheduleId(scheduleId);
 
-			draws.add(draw);
-		}
+                        // Ensure deletions are executed before
+                        // inserting replacement rows.
+                        fixtureRepository.flush();
+                        teamDrawRepository.flush();
+                }
 
-		draws = teamDrawRepository.saveAll(draws);
+                // ==========================================
+                // STEP 11: SAVE RANDOMIZED TEAM DRAWS
+                // ==========================================
 
-		// ==========================================
-		// STEP 12: BUILD TOURNAMENT TEAM LOOKUP
-		// ==========================================
+                List<MatchScheduleTeamDraw> draws = new ArrayList<>();
 
-		Map<UUID, TournamentTeam> teamById = new HashMap<>();
+                for (int i = 0; i < randomizedTeams.size(); i++) {
 
-		for (TournamentTeam team : randomizedTeams) {
-			teamById.put(team.getId(), team);
-		}
+                        MatchScheduleTeamDraw draw = new MatchScheduleTeamDraw();
 
-		// ==========================================
-		// STEP 13: SAVE LEAGUE FIXTURES
-		// ==========================================
+                        draw.setMatchSchedule(schedule);
 
-		List<MatchScheduleFixture> fixtures = new ArrayList<>();
+                        draw.setTournamentTeam(randomizedTeams.get(i));
 
-		for (AllocatedFixture allocated : allocatedFixtures) {
+                        draw.setRandomNumber(i + 1);
 
-			TournamentTeam homeTeam = teamById.get(allocated.homeTournamentTeamId());
+                        draws.add(draw);
+                }
 
-			TournamentTeam awayTeam = teamById.get(allocated.awayTournamentTeamId());
+                draws = teamDrawRepository.saveAll(draws);
 
-			if (homeTeam == null || awayTeam == null) {
-				throw new IllegalStateException("Generated fixture references an " + "unknown tournament team.");
-			}
+                // ==========================================
+                // STEP 12: BUILD TOURNAMENT TEAM LOOKUP
+                // ==========================================
 
-			MatchScheduleFixture fixture = new MatchScheduleFixture();
+                Map<UUID, TournamentTeam> teamById = new HashMap<>();
 
-			fixture.setMatchSchedule(schedule);
+                for (TournamentTeam team : randomizedTeams) {
+                        teamById.put(team.getId(), team);
+                }
 
-			fixture.setMatchNumber(allocated.matchNumber());
+                // ==========================================
+                // STEP 13: SAVE LEAGUE FIXTURES
+                // ==========================================
 
-			fixture.setRoundNumber(allocated.roundNumber());
+                List<MatchScheduleFixture> fixtures = new ArrayList<>();
 
-			fixture.setMatchStage("LEAGUE");
+                for (AllocatedFixture allocated : allocatedFixtures) {
 
-			fixture.setHomeTournamentTeam(homeTeam);
-			fixture.setAwayTournamentTeam(awayTeam);
+                        TournamentTeam homeTeam = teamById.get(allocated.homeTournamentTeamId());
 
-			fixture.setMatchDate(allocated.matchDate());
+                        TournamentTeam awayTeam = teamById.get(allocated.awayTournamentTeamId());
 
-			fixture.setStartTime(allocated.startTime());
+                        if (homeTeam == null || awayTeam == null) {
+                                throw new IllegalStateException("Generated fixture references an " + "unknown tournament team.");
+                        }
 
-			fixture.setEndTime(allocated.endTime());
+                        MatchScheduleFixture fixture = new MatchScheduleFixture();
 
-			fixture.setGroundNumber(allocated.groundNumber());
+                        fixture.setMatchSchedule(schedule);
 
-			fixture.setStatus("SCHEDULED");
+                        fixture.setMatchNumber(allocated.matchNumber());
 
-			fixtures.add(fixture);
-		}
+                        fixture.setRoundNumber(allocated.roundNumber());
 
-		// ==========================================
-		// STEP 13A: PREPARE PLAYOFF FIXTURES
-		// ==========================================
+                        fixture.setMatchStage("LEAGUE");
 
-		for (AllocatedPlayoffFixture allocated : allocatedPlayoffFixtures) {
-			MatchScheduleFixture fixture = new MatchScheduleFixture();
-			fixture.setMatchSchedule(schedule);
-			fixture.setMatchNumber(allocated.matchNumber());
-			fixture.setRoundNumber(allocated.roundNumber());
-			fixture.setMatchStage(allocated.matchStage().name());
+                        fixture.setHomeTournamentTeam(homeTeam);
+                        fixture.setAwayTournamentTeam(awayTeam);
 
-			// Actual teams are resolved after league standings and results.
-			fixture.setHomeTournamentTeam(null);
-			fixture.setAwayTournamentTeam(null);
-			fixture.setHomeTeamSource(allocated.homeTeamSource());
-			fixture.setAwayTeamSource(allocated.awayTeamSource());
-			fixture.setMatchDate(allocated.matchDate());
-			fixture.setStartTime(allocated.startTime());
-			fixture.setEndTime(allocated.endTime());
-			fixture.setGroundNumber(allocated.groundNumber());
-			fixture.setStatus("SCHEDULED");
-			fixtures.add(fixture);
-		}
+                        fixture.setMatchDate(allocated.matchDate());
 
-		// ==========================================
-		// STEP 13B: PERSIST ALL GENERATED FIXTURES
-		// ==========================================
+                        fixture.setStartTime(allocated.startTime());
 
-		fixtures = fixtureRepository.saveAll(fixtures);
+                        fixture.setEndTime(allocated.endTime());
 
-		// ==========================================
-		// STEP 14: UPDATE GENERATION METADATA
-		// ==========================================
+                        fixture.setGroundNumber(allocated.groundNumber());
 
-		schedule.setRandomSeed(seed);
+                        fixture.setStatus(MatchFixtureStatus.SCHEDULED);
 
-		schedule.setMinimumMatchesBetweenAppearances(minimumGap);
+                        fixtures.add(fixture);
+                }
 
-		if (hasExistingData && regenerate) {
+                // ==========================================
+                // STEP 13A: PREPARE PLAYOFF FIXTURES
+                // ==========================================
 
-			schedule.setGenerationNumber(schedule.getGenerationNumber() + 1);
-		}
+                for (AllocatedPlayoffFixture allocated : allocatedPlayoffFixtures) {
+                        MatchScheduleFixture fixture = new MatchScheduleFixture();
+                        fixture.setMatchSchedule(schedule);
+                        fixture.setMatchNumber(allocated.matchNumber());
+                        fixture.setRoundNumber(allocated.roundNumber());
+                        fixture.setMatchStage(allocated.matchStage().name());
 
-		scheduleRepository.save(schedule);
+                        // Actual teams are resolved after league standings and results.
+                        fixture.setHomeTournamentTeam(null);
+                        fixture.setAwayTournamentTeam(null);
+                        fixture.setHomeTeamSource(allocated.homeTeamSource());
+                        fixture.setAwayTeamSource(allocated.awayTeamSource());
+                        fixture.setMatchDate(allocated.matchDate());
+                        fixture.setStartTime(allocated.startTime());
+                        fixture.setEndTime(allocated.endTime());
+                        fixture.setGroundNumber(allocated.groundNumber());
+                        fixture.setStatus(MatchFixtureStatus.SCHEDULED);
+                        fixtures.add(fixture);
+                }
 
-		// Flush before preparing the response so that
-		// database constraint violations surface here.
-		teamDrawRepository.flush();
-		fixtureRepository.flush();
-		scheduleRepository.flush();
+                // ==========================================
+                // STEP 13B: PERSIST ALL GENERATED FIXTURES
+                // ==========================================
 
-		// ==========================================
-		// STEP 15: PREPARE GENERATION RESPONSE
-		// ==========================================
+                fixtures = fixtureRepository.saveAll(fixtures);
 
-		MatchScheduleGenerationResponse response = new MatchScheduleGenerationResponse();
+                // ==========================================
+                // STEP 14: UPDATE GENERATION METADATA
+                // ==========================================
 
-		response.setMatchScheduleId(schedule.getId());
+                schedule.setRandomSeed(seed);
 
-		response.setTournamentId(schedule.getTournament().getId());
+                schedule.setMinimumMatchesBetweenAppearances(minimumGap);
 
-		response.setScheduleName(schedule.getName());
+                if (hasExistingData && regenerate) {
 
-		response.setStatus(schedule.getStatus());
+                        schedule.setGenerationNumber(schedule.getGenerationNumber() + 1);
+                }
 
-		response.setGenerationNumber(schedule.getGenerationNumber());
+                scheduleRepository.save(schedule);
 
-		response.setRandomSeed(seed);
+                // Flush before preparing the response so that
+                // database constraint violations surface here.
+                teamDrawRepository.flush();
+                fixtureRepository.flush();
+                scheduleRepository.flush();
 
-		response.setRegenerated(hasExistingData && regenerate);
+                // ==========================================
+                // STEP 15: PREPARE GENERATION RESPONSE
+                // ==========================================
 
-		response.setTotalTeams(draws.size());
+                MatchScheduleGenerationResponse response = new MatchScheduleGenerationResponse();
 
-		response.setTotalLeagueMatches(allocatedFixtures.size());
-		response.setTotalPlayoffMatches(allocatedPlayoffFixtures.size());
+                response.setMatchScheduleId(schedule.getId());
 
-		response.setTotalMatches(fixtures.size());
+                response.setTournamentId(schedule.getTournament().getId());
 
-		response.setTeamDraws(mapper.toTeamDrawResponses(draws));
+                response.setScheduleName(schedule.getName());
 
-		response.setFixtures(mapper.toFixtureResponses(fixtures));
+                response.setStatus(schedule.getStatus());
 
-		response.setGeneratedAt(LocalDateTime.now());
+                response.setGenerationNumber(schedule.getGenerationNumber());
 
-		return response;
-	}
+                response.setRandomSeed(seed);
 
-	// ==========================================
-	// 5. GET FIXTURES
-	// ==========================================
+                response.setRegenerated(hasExistingData && regenerate);
 
-	@Override
-	@Transactional(readOnly = true)
-	public List<MatchScheduleFixtureResponse> getFixtures(UUID scheduleId) {
+                response.setTotalTeams(draws.size());
 
-		findSchedule(scheduleId);
+                response.setTotalLeagueMatches(allocatedFixtures.size());
+                response.setTotalPlayoffMatches(allocatedPlayoffFixtures.size());
 
-		return mapper.toFixtureResponses(fixtureRepository.findByMatchScheduleIdOrderByMatchNumberAsc(scheduleId));
-	}
+                response.setTotalMatches(fixtures.size());
 
-	// ==========================================
-	// 6. GET TEAM DRAWS
-	// ==========================================
+                response.setTeamDraws(mapper.toTeamDrawResponses(draws));
 
-	@Override
-	@Transactional(readOnly = true)
-	public List<MatchScheduleTeamDrawResponse> getTeamDraws(UUID scheduleId) {
+                response.setFixtures(mapper.toFixtureResponses(fixtures));
 
-		findSchedule(scheduleId);
+                response.setGeneratedAt(LocalDateTime.now());
 
-		return mapper.toTeamDrawResponses(teamDrawRepository.findByMatchScheduleIdOrderByRandomNumberAsc(scheduleId));
-	}
+                return response;
+        }
 
-	// ==========================================
-	// 7. PUBLISH SCHEDULE
-	// ==========================================
+        // ==========================================
+        // 4A. GENERATE / REGENERATE GROUP SCHEDULE
+        // ==========================================
+        private MatchScheduleGenerationResponse generateGroupSchedule(
+                        MatchSchedule schedule, long seed, int minimumGap, boolean regenerated) {
 
-	@Override
-	public MatchScheduleResponse publishSchedule(UUID scheduleId) {
+                // The public generation method owns the transaction and tournament lock.
+                // Simulate before deleting any previous generated data.
+                var simulation = groupMatchScheduleService.simulate(schedule, seed, minimumGap);
 
-		throw new UnsupportedOperationException("Schedule publication is not implemented yet.");
-	}
+                if (regenerated) {
+                        fixtureRepository.deleteByMatchScheduleId(schedule.getId());
+                        teamDrawRepository.deleteByMatchScheduleId(schedule.getId());
+                        fixtureRepository.flush();
+                        teamDrawRepository.flush();
+                }
 
-	// ==========================================
-	// 8. CANCEL SCHEDULE
-	// ==========================================
+                var persisted = groupFixturePersistenceService.persist(schedule, simulation);
 
-	@Override
-	public MatchScheduleResponse cancelSchedule(UUID scheduleId) {
+                schedule.setRandomSeed(seed);
+                schedule.setMinimumMatchesBetweenAppearances(minimumGap);
+                if (regenerated) {
+                        schedule.setGenerationNumber(schedule.getGenerationNumber() + 1);
+                }
+                scheduleRepository.saveAndFlush(schedule);
 
-		throw new UnsupportedOperationException("Schedule cancellation is not implemented yet.");
-	}
+                MatchScheduleGenerationResponse response = new MatchScheduleGenerationResponse();
+                response.setMatchScheduleId(schedule.getId());
+                response.setTournamentId(schedule.getTournament().getId());
+                response.setScheduleName(schedule.getName());
+                response.setStatus(schedule.getStatus());
+                response.setGenerationNumber(schedule.getGenerationNumber());
+                response.setRandomSeed(seed);
+                response.setRegenerated(regenerated);
+                response.setTotalTeams(persisted.totalTeams());
+                response.setTotalLeagueMatches(persisted.totalLeagueMatches());
+                response.setTotalPlayoffMatches(persisted.totalKnockoutMatches());
+                response.setTotalMatches(persisted.totalMatches());
+                response.setTeamDraws(mapper.toTeamDrawResponses(persisted.teamDraws()));
+                response.setFixtures(mapper.toFixtureResponses(persisted.fixtures()));
+                response.setGeneratedAt(LocalDateTime.now());
+                return response;
+        }
 
-	// ==========================================
-	// 9. DELETE SCHEDULE
-	// ==========================================
+        // ==========================================
+        // 5. GET FIXTURES
+        // ==========================================
 
-	@Override
-	public void deleteSchedule(UUID scheduleId) {
+        @Override
+        @Transactional(readOnly = true)
+        public List<MatchScheduleFixtureResponse> getFixtures(UUID scheduleId) {
 
-		throw new UnsupportedOperationException("Schedule deletion is not implemented yet.");
-	}
+                findSchedule(scheduleId);
 
-	// ==========================================
-	// 10. FIND SCHEDULE
-	// ==========================================
+                return mapper.toFixtureResponses(fixtureRepository.findByMatchScheduleIdOrderByMatchNumberAsc(scheduleId));
+        }
 
-	private MatchSchedule findSchedule(UUID scheduleId) {
+        // ==========================================
+        // 6. GET TEAM DRAWS
+        // ==========================================
 
-		return scheduleRepository.findById(scheduleId)
-				.orElseThrow(() -> new IllegalArgumentException("Match schedule not found: " + scheduleId));
-	}
+        @Override
+        @Transactional(readOnly = true)
+        public List<MatchScheduleTeamDrawResponse> getTeamDraws(UUID scheduleId) {
 
-	// ==========================================
-	// 11. BUILD SCHEDULE RESPONSE
-	// ==========================================
+                findSchedule(scheduleId);
 
-	private MatchScheduleResponse buildScheduleResponse(MatchSchedule schedule) {
+                return mapper.toTeamDrawResponses(teamDrawRepository.findByMatchScheduleIdOrderByRandomNumberAsc(scheduleId));
+        }
 
-		MatchScheduleResponse response = mapper.toResponse(schedule);
+        // ==========================================
+        // 7. PUBLISH SCHEDULE
+        // ==========================================
 
-		// ==========================================
-		// EXCLUDED DATES
-		// ==========================================
+        @Override
+        public MatchScheduleResponse publishSchedule(UUID scheduleId) {
 
-		Set<LocalDate> excludedDates = excludedDateRepository
-				.findByMatchScheduleIdOrderByExcludedDateAsc(schedule.getId()).stream()
-				.map(MatchScheduleExcludedDate::getExcludedDate).collect(Collectors.toSet());
+                throw new UnsupportedOperationException("Schedule publication is not implemented yet.");
+        }
 
-		response.setExcludedDates(excludedDates);
+        // ==========================================
+        // 8. CANCEL SCHEDULE
+        // ==========================================
 
-		// ==========================================
-		// TOTAL PARTICIPATING TEAMS
-		// ==========================================
+        @Override
+        public MatchScheduleResponse cancelSchedule(UUID scheduleId) {
 
-		response.setTotalTeams(Math.toIntExact(teamDrawRepository.countByMatchScheduleId(schedule.getId())));
+                throw new UnsupportedOperationException("Schedule cancellation is not implemented yet.");
+        }
 
-		// ==========================================
-		// FETCH GENERATED FIXTURES
-		// ==========================================
+        // ==========================================
+        // 9. DELETE SCHEDULE
+        // ==========================================
 
-		List<MatchScheduleFixture> fixtures = fixtureRepository
-				.findByMatchScheduleIdOrderByMatchNumberAsc(schedule.getId());
+        @Override
+        public void deleteSchedule(UUID scheduleId) {
 
-		// ==========================================
-		// COUNT LEAGUE MATCHES
-		// ==========================================
+                UUID tournamentId = lockTournamentForSchedule(scheduleId);
+                MatchSchedule schedule = findSchedule(scheduleId);
 
-		int totalLeagueMatches = Math.toIntExact(
-				fixtures.stream().filter(fixture -> MatchStage.fromValue(fixture.getMatchStage()).isLeague()).count());
+                if (schedule.getStatus() != MatchScheduleStatus.DRAFT
+                                && schedule.getStatus() != MatchScheduleStatus.CANCELLED) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                        "Only DRAFT or CANCELLED schedules can be deleted.");
+                }
 
-		// ==========================================
-		// COUNT PLAYOFF MATCHES
-		// ==========================================
+                UUID configurationId = schedule.getGroupConfiguration() == null
+                                ? null : schedule.getGroupConfiguration().getId();
 
-		int totalPlayoffMatches = Math.toIntExact(
-				fixtures.stream().filter(fixture -> MatchStage.fromValue(fixture.getMatchStage()).isPlayoff()).count());
+                // V18 foreign keys do not cascade schedule deletion.
+                fixtureRepository.deleteByMatchScheduleId(scheduleId);
+                fixtureRepository.flush();
+                teamDrawRepository.deleteByMatchScheduleId(scheduleId);
+                teamDrawRepository.flush();
+                excludedDateRepository.deleteAll(excludedDateRepository
+                                .findByMatchScheduleIdOrderByExcludedDateAsc(scheduleId));
+                excludedDateRepository.flush();
 
-		// ==========================================
-		// SET MATCH COUNTS
-		// ==========================================
+                // V27-V29 child configuration foreign keys cascade on deletion.
+                scheduleRepository.delete(schedule);
+                scheduleRepository.flush();
 
-		response.setTotalLeagueMatches(totalLeagueMatches);
+                groupUnlockingService.unlockAfterScheduleDeletion(tournamentId, configurationId);
+        }
 
-		response.setTotalPlayoffMatches(totalPlayoffMatches);
+        // ==========================================
+        // 10. FIND SCHEDULE
+        // ==========================================
 
-		response.setTotalMatches(fixtures.size());
+        // Acquire the parent lock before loading a mutable schedule.
+        private UUID lockTournamentForSchedule(UUID scheduleId) {
+                UUID tournamentId = scheduleRepository.findTournamentIdByScheduleId(scheduleId)
+                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                "Match schedule not found: " + scheduleId));
+                tournamentRepository.findByIdForUpdate(tournamentId)
+                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                "Tournament not found: " + tournamentId));
+                return tournamentId;
+        }
 
-		return response;
-	}
+        private MatchSchedule findSchedule(UUID scheduleId) {
 
-	// ==========================================
-	// BUILD SCHEDULE SIMULATION REQUEST
-	// ==========================================
+                return scheduleRepository.findById(scheduleId)
+                                .orElseThrow(() -> new IllegalArgumentException("Match schedule not found: " + scheduleId));
+        }
 
-	private ScheduleSimulationRequest buildSimulationRequest(MatchSchedule schedule,
-			List<TournamentTeam> randomizedTeams, String leagueFormat, PlayoffFormat playoffFormat,
-			long seed, int minimumGap) {
+        // ==========================================
+        // 11. BUILD SCHEDULE RESPONSE
+        // ==========================================
 
-		SchedulingCalendarConfig config = buildCalendarConfig(schedule, minimumGap);
+        private MatchScheduleResponse buildScheduleResponse(MatchSchedule schedule) {
 
-		ScheduleSimulationRequest simulationRequest = new ScheduleSimulationRequest();
-		simulationRequest.setTournamentId(schedule.getTournament().getId());
-		simulationRequest.setRandomSeed(seed);
-		simulationRequest.setRandomizedTeams(randomizedTeams);
-		simulationRequest.setLeagueFormat(leagueFormat);
-		simulationRequest.setOpponentsToSkip(schedule.getOpponentsToSkip());
-		simulationRequest.setPlayoffFormat(playoffFormat);
-		simulationRequest.setCalendarConfig(config);
+                List<MatchScheduleStageRestConfig> stageRestConfigs =
+                                Boolean.TRUE.equals(schedule.getStageSpecificRestEnabled())
+                                                ? stageRestConfigRepository.findByMatchSchedule_Id(schedule.getId())
+                                                : List.of();
 
-		return simulationRequest;
-	}
+                MatchScheduleKnockoutConfigResponse knockoutConfig = null;
 
-	// ==========================================
-	// 12. BUILD CALENDAR CONFIGURATION
-	// ==========================================
+                if (schedule.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE
+                                && PlayoffFormat.SINGLE_ELIMINATION.name().equals(schedule.getPlayoffFormat())) {
+                        knockoutConfig = knockoutConfigRepository.findByMatchSchedule_Id(schedule.getId())
+                                        .map(this::buildKnockoutConfigResponse)
+                                        .orElse(null);
+                }
 
-	private SchedulingCalendarConfig buildCalendarConfig(MatchSchedule schedule, int minimumGap) {
+                MatchScheduleResponse response = mapper.toResponse(schedule, stageRestConfigs, knockoutConfig);
 
-		SchedulingCalendarConfig config = new SchedulingCalendarConfig();
+                // ==========================================
+                // EXCLUDED DATES
+                // ==========================================
 
-		config.setSchedulingType(SchedulingType.valueOf(schedule.getSchedulingType()));
+                Set<LocalDate> excludedDates = excludedDateRepository
+                                .findByMatchScheduleIdOrderByExcludedDateAsc(schedule.getId()).stream()
+                                .map(MatchScheduleExcludedDate::getExcludedDate).collect(Collectors.toSet());
 
-		config.setStartDate(schedule.getStartDate());
+                response.setExcludedDates(excludedDates);
 
-		config.setEndDate(schedule.getEndDate());
+                // ==========================================
+                // TOTAL PARTICIPATING TEAMS
+                // ==========================================
 
-		// ------------------------------------------
-		// ALLOWED WEEKDAYS
-		// ------------------------------------------
+                response.setTotalTeams(Math.toIntExact(teamDrawRepository.countByMatchScheduleId(schedule.getId())));
 
-		Set<DayOfWeek> allowedDays = new HashSet<>();
+                // ==========================================
+                // FETCH GENERATED FIXTURES
+                // ==========================================
 
-		if (schedule.getAllowedDaysOfWeek() != null && !schedule.getAllowedDaysOfWeek().isBlank()) {
+                List<MatchScheduleFixture> fixtures = fixtureRepository
+                                .findByMatchScheduleIdOrderByMatchNumberAsc(schedule.getId());
 
-			for (String day : schedule.getAllowedDaysOfWeek().split(",")) {
+                // ==========================================
+                // COUNT LEAGUE MATCHES
+                // ==========================================
 
-				allowedDays.add(DayOfWeek.valueOf(day.trim()));
-			}
-		}
+                int totalLeagueMatches = Math.toIntExact(
+                                fixtures.stream().filter(fixture -> MatchStage.fromValue(fixture.getMatchStage()).isLeague()).count());
 
-		config.setAllowedDaysOfWeek(allowedDays);
+                // ==========================================
+                // COUNT PLAYOFF MATCHES
+                // ==========================================
 
-		// ------------------------------------------
-		// SELECTED PLAYING DATES
-		// ------------------------------------------
+                int totalPlayoffMatches = Math.toIntExact(
+                                fixtures.stream().filter(fixture -> MatchStage.fromValue(fixture.getMatchStage()).isPlayoff()).count());
 
-		Set<LocalDate> selectedDates = new HashSet<>();
+                // ==========================================
+                // SET MATCH COUNTS
+                // ==========================================
 
-		if (schedule.getSelectedDates() != null && !schedule.getSelectedDates().isBlank()) {
+                response.setTotalLeagueMatches(totalLeagueMatches);
 
-			for (String date : schedule.getSelectedDates().split(",")) {
+                response.setTotalPlayoffMatches(totalPlayoffMatches);
 
-				selectedDates.add(LocalDate.parse(date.trim()));
-			}
-		}
+                response.setTotalMatches(fixtures.size());
 
-		config.setSelectedDates(selectedDates);
+                return response;
+        }
 
-		// ------------------------------------------
-		// EXCLUDED DATES
-		// ------------------------------------------
+        // ==========================================
+        // 11A. BUILD KNOCKOUT CONFIGURATION RESPONSE
+        // ==========================================
 
-		Set<LocalDate> excludedDates = new HashSet<>();
+        private MatchScheduleKnockoutConfigResponse buildKnockoutConfigResponse(
+                        MatchScheduleKnockoutConfig config) {
 
-		List<MatchScheduleExcludedDate> exclusions = excludedDateRepository
-				.findByMatchScheduleIdOrderByExcludedDateAsc(schedule.getId());
+                MatchScheduleKnockoutConfigResponse response = new MatchScheduleKnockoutConfigResponse();
+                response.setId(config.getId());
+                response.setMappingMethod(config.getMappingMethod());
+                response.setMappingTiming(config.getMappingTiming());
+                response.setMappingStatus(config.getMappingStatus());
+                response.setAvoidSameGroupInFirstRound(config.getAvoidSameGroupInFirstRound());
+                response.setRandomSeed(config.getRandomSeed());
+                response.setVersion(config.getVersion());
+                response.setConfirmedBy(config.getConfirmedBy() == null ? null : config.getConfirmedBy().getId());
+                response.setConfirmedAt(config.getConfirmedAt());
+                return response;
+        }
 
-		for (MatchScheduleExcludedDate excluded : exclusions) {
+        // ==========================================
+        // BUILD SCHEDULE SIMULATION REQUEST
+        // ==========================================
 
-			excludedDates.add(excluded.getExcludedDate());
-		}
+        private ScheduleSimulationRequest buildSimulationRequest(MatchSchedule schedule,
+                        List<TournamentTeam> randomizedTeams, String leagueFormat, PlayoffFormat playoffFormat,
+                        long seed, int minimumGap) {
 
-		config.setExcludedDates(excludedDates);
+                SchedulingCalendarConfig config = buildCalendarConfig(schedule, minimumGap);
 
-		// ------------------------------------------
-		// DAILY MATCH SETTINGS
-		// ------------------------------------------
+                ScheduleSimulationRequest simulationRequest = new ScheduleSimulationRequest();
+                simulationRequest.setTournamentId(schedule.getTournament().getId());
+                simulationRequest.setRandomSeed(seed);
+                simulationRequest.setRandomizedTeams(randomizedTeams);
+                simulationRequest.setLeagueFormat(leagueFormat);
+                simulationRequest.setOpponentsToSkip(schedule.getOpponentsToSkip());
+                simulationRequest.setPlayoffFormat(playoffFormat);
+                simulationRequest.setCalendarConfig(config);
 
-		config.setDailyStartTime(schedule.getDailyStartTime());
+                return simulationRequest;
+        }
 
-		config.setDailyEndTime(schedule.getDailyEndTime());
+        // ==========================================
+        // 12. BUILD CALENDAR CONFIGURATION
+        // ==========================================
 
-		config.setMatchDurationMinutes(schedule.getMatchDurationMinutes());
+        private SchedulingCalendarConfig buildCalendarConfig(MatchSchedule schedule, int minimumGap) {
 
-		config.setBreakBetweenMatchesMinutes(schedule.getBreakBetweenMatchesMinutes());
+                SchedulingCalendarConfig config = new SchedulingCalendarConfig();
 
-		config.setMinimumRestMinutes(schedule.getMinimumRestMinutes());
+                config.setSchedulingType(SchedulingType.valueOf(schedule.getSchedulingType()));
 
-		// ------------------------------------------
-		// FAIRNESS SETTINGS
-		// ------------------------------------------
+                config.setStartDate(schedule.getStartDate());
 
-		config.setMinimumMatchesBetweenAppearances(minimumGap);
+                config.setEndDate(schedule.getEndDate());
 
-		config.setMaxMatchesPerTeamPerDay(schedule.getMaxMatchesPerTeamPerDay());
+                // ------------------------------------------
+                // ALLOWED WEEKDAYS
+                // ------------------------------------------
 
-		// ------------------------------------------
-		// GROUND SETTINGS
-		// ------------------------------------------
+                Set<DayOfWeek> allowedDays = new HashSet<>();
 
-		config.setNumberOfGrounds(schedule.getNumberOfGrounds());
+                if (schedule.getAllowedDaysOfWeek() != null && !schedule.getAllowedDaysOfWeek().isBlank()) {
 
-		return config;
-	}
+                        for (String day : schedule.getAllowedDaysOfWeek().split(",")) {
 
-	// ==========================================
-	// 13. SERIALIZE ALLOWED DAYS
-	// ==========================================
+                                allowedDays.add(DayOfWeek.valueOf(day.trim()));
+                        }
+                }
 
-	private String serializeDays(Set<DayOfWeek> days) {
+                config.setAllowedDaysOfWeek(allowedDays);
 
-		if (days == null || days.isEmpty()) {
-			return null;
-		}
+                // ------------------------------------------
+                // SELECTED PLAYING DATES
+                // ------------------------------------------
 
-		return days.stream().sorted().map(DayOfWeek::name).collect(Collectors.joining(","));
-	}
+                Set<LocalDate> selectedDates = new HashSet<>();
 
-	// ==========================================
-	// 14. SERIALIZE SELECTED DATES
-	// ==========================================
+                if (schedule.getSelectedDates() != null && !schedule.getSelectedDates().isBlank()) {
 
-	private String serializeDates(Set<LocalDate> dates) {
+                        for (String date : schedule.getSelectedDates().split(",")) {
 
-		if (dates == null || dates.isEmpty()) {
-			return null;
-		}
+                                selectedDates.add(LocalDate.parse(date.trim()));
+                        }
+                }
 
-		return dates.stream().sorted().map(LocalDate::toString).collect(Collectors.joining(","));
-	}
+                config.setSelectedDates(selectedDates);
+
+                // ------------------------------------------
+                // EXCLUDED DATES
+                // ------------------------------------------
+
+                Set<LocalDate> excludedDates = new HashSet<>();
+
+                List<MatchScheduleExcludedDate> exclusions = excludedDateRepository
+                                .findByMatchScheduleIdOrderByExcludedDateAsc(schedule.getId());
+
+                for (MatchScheduleExcludedDate excluded : exclusions) {
+
+                        excludedDates.add(excluded.getExcludedDate());
+                }
+
+                config.setExcludedDates(excludedDates);
+
+                // ------------------------------------------
+                // DAILY MATCH SETTINGS
+                // ------------------------------------------
+
+                config.setDailyStartTime(schedule.getDailyStartTime());
+
+                config.setDailyEndTime(schedule.getDailyEndTime());
+
+                config.setMatchDurationMinutes(schedule.getMatchDurationMinutes());
+
+                config.setBreakBetweenMatchesMinutes(schedule.getBreakBetweenMatchesMinutes());
+
+                config.setMinimumRestMinutes(schedule.getMinimumRestMinutes());
+
+                // ------------------------------------------
+                // FAIRNESS SETTINGS
+                // ------------------------------------------
+
+                config.setMinimumMatchesBetweenAppearances(minimumGap);
+
+                config.setMaxMatchesPerTeamPerDay(schedule.getMaxMatchesPerTeamPerDay());
+
+                // ------------------------------------------
+                // GROUND SETTINGS
+                // ------------------------------------------
+
+                config.setNumberOfGrounds(schedule.getNumberOfGrounds());
+
+                return config;
+        }
+
+        // ==========================================
+        // 13. SERIALIZE ALLOWED DAYS
+        // ==========================================
+
+        private String serializeDays(Set<DayOfWeek> days) {
+
+                if (days == null || days.isEmpty()) {
+                        return null;
+                }
+
+                return days.stream().sorted().map(DayOfWeek::name).collect(Collectors.joining(","));
+        }
+
+        // ==========================================
+        // 14. SERIALIZE SELECTED DATES
+        // ==========================================
+
+        private String serializeDates(Set<LocalDate> dates) {
+
+                if (dates == null || dates.isEmpty()) {
+                        return null;
+                }
+
+                return dates.stream().sorted().map(LocalDate::toString).collect(Collectors.joining(","));
+        }
 
 }

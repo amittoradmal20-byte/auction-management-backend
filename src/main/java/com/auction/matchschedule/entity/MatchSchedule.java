@@ -5,8 +5,11 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 
 import com.auction.entity.BaseEntity;
+import com.auction.matchschedule.enums.CompetitionFormat;
 import com.auction.matchschedule.enums.MatchScheduleStatus;
+import com.auction.matchschedule.enums.QualificationMethod;
 import com.auction.tournament.entity.Tournament;
+import com.auction.tournamentgroup.entity.TournamentGroupConfiguration;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -97,6 +100,39 @@ public class MatchSchedule extends BaseEntity {
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 30)
 	private MatchScheduleStatus status = MatchScheduleStatus.DRAFT;
+
+
+	// ==========================================
+	// GROUP-BASED COMPETITION CONFIGURATION (V26)
+	// ==========================================
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "competition_format", nullable = false, length = 30)
+	private CompetitionFormat competitionFormat = CompetitionFormat.STANDARD_LEAGUE;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "group_configuration_id")
+	private TournamentGroupConfiguration groupConfiguration;
+
+	@Column(name = "group_configuration_version")
+	private Long groupConfigurationVersion;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "qualification_method", length = 30)
+	private QualificationMethod qualificationMethod;
+
+	@Column(name = "qualifiers_per_group")
+	private Integer qualifiersPerGroup;
+
+	// ==========================================
+	// STAGE-SPECIFIC REST CONFIGURATION (V26)
+	// ==========================================
+
+	@Column(name = "stage_specific_rest_enabled", nullable = false)
+	private Boolean stageSpecificRestEnabled = false;
+
+	@Column(name = "league_to_knockout_gap_minutes")
+	private Integer leagueToKnockoutGapMinutes;
 
 	public Tournament getTournament() {
 		return tournament;
@@ -272,6 +308,67 @@ public class MatchSchedule extends BaseEntity {
 
 	public void setOpponentsToSkip(Integer opponentsToSkip) {
 		this.opponentsToSkip = opponentsToSkip;
+	}
+
+
+	// ==========================================
+	// GROUP AND STAGE REST GETTERS AND SETTERS
+	// ==========================================
+
+	public CompetitionFormat getCompetitionFormat() {
+		return competitionFormat;
+	}
+
+	public void setCompetitionFormat(CompetitionFormat competitionFormat) {
+		this.competitionFormat = competitionFormat;
+	}
+
+	public TournamentGroupConfiguration getGroupConfiguration() {
+		return groupConfiguration;
+	}
+
+	public void setGroupConfiguration(TournamentGroupConfiguration groupConfiguration) {
+		this.groupConfiguration = groupConfiguration;
+	}
+
+	public Long getGroupConfigurationVersion() {
+		return groupConfigurationVersion;
+	}
+
+	public void setGroupConfigurationVersion(Long groupConfigurationVersion) {
+		this.groupConfigurationVersion = groupConfigurationVersion;
+	}
+
+	public QualificationMethod getQualificationMethod() {
+		return qualificationMethod;
+	}
+
+	public void setQualificationMethod(QualificationMethod qualificationMethod) {
+		this.qualificationMethod = qualificationMethod;
+	}
+
+	public Integer getQualifiersPerGroup() {
+		return qualifiersPerGroup;
+	}
+
+	public void setQualifiersPerGroup(Integer qualifiersPerGroup) {
+		this.qualifiersPerGroup = qualifiersPerGroup;
+	}
+
+	public Boolean getStageSpecificRestEnabled() {
+		return stageSpecificRestEnabled;
+	}
+
+	public void setStageSpecificRestEnabled(Boolean stageSpecificRestEnabled) {
+		this.stageSpecificRestEnabled = stageSpecificRestEnabled;
+	}
+
+	public Integer getLeagueToKnockoutGapMinutes() {
+		return leagueToKnockoutGapMinutes;
+	}
+
+	public void setLeagueToKnockoutGapMinutes(Integer leagueToKnockoutGapMinutes) {
+		this.leagueToKnockoutGapMinutes = leagueToKnockoutGapMinutes;
 	}
 
 }

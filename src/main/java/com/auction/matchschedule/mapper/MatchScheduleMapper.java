@@ -1,4 +1,3 @@
-
 package com.auction.matchschedule.mapper;
 
 import java.time.DayOfWeek;
@@ -13,9 +12,12 @@ import org.springframework.stereotype.Component;
 
 import com.auction.matchschedule.dto.response.MatchScheduleFixtureResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleResponse;
+import com.auction.matchschedule.dto.response.MatchScheduleStageRestConfigResponse;
+import com.auction.matchschedule.dto.response.MatchScheduleKnockoutConfigResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleTeamDrawResponse;
 
 import com.auction.matchschedule.entity.MatchSchedule;
+import com.auction.matchschedule.entity.MatchScheduleStageRestConfig;
 import com.auction.matchschedule.entity.MatchScheduleFixture;
 import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 
@@ -156,6 +158,18 @@ public class MatchScheduleMapper {
                 entity.getUpdatedAt()
         );
 
+        // GROUP-BASED COMPETITION CONFIGURATION
+        response.setCompetitionFormat(entity.getCompetitionFormat());
+        if (entity.getGroupConfiguration() != null) {
+            response.setGroupConfigurationId(entity.getGroupConfiguration().getId());
+            response.setGroupConfigurationName(entity.getGroupConfiguration().getName());
+        }
+        response.setGroupConfigurationVersion(entity.getGroupConfigurationVersion());
+        response.setQualificationMethod(entity.getQualificationMethod());
+        response.setQualifiersPerGroup(entity.getQualifiersPerGroup());
+        response.setStageSpecificRestEnabled(entity.getStageSpecificRestEnabled());
+        response.setLeagueToKnockoutGapMinutes(entity.getLeagueToKnockoutGapMinutes());
+
         return response;
     }
 
@@ -194,7 +208,7 @@ public class MatchScheduleMapper {
         );
 
         response.setStatus(
-                entity.getStatus()
+                entity.getStatus() == null ? null : entity.getStatus().name()
         );
 
         // ==========================================
@@ -272,6 +286,48 @@ public class MatchScheduleMapper {
         response.setAwayTeamSource(
                 entity.getAwayTeamSource()
         );
+
+        // ==========================================
+        // GROUP AND STRUCTURED PARTICIPANT SOURCES
+        // ==========================================
+
+        var group = entity.getTournamentGroup();
+        if (group != null) {
+            response.setTournamentGroupId(group.getId());
+            response.setTournamentGroupName(group.getName());
+        }
+
+        var homeSourceType = entity.getHomeSourceType();
+        response.setHomeSourceType(homeSourceType == null ? null : homeSourceType.name());
+        response.setHomeSourceRank(entity.getHomeSourceRank());
+
+        var homeSourceGroup = entity.getHomeSourceGroup();
+        if (homeSourceGroup != null) {
+            response.setHomeSourceGroupId(homeSourceGroup.getId());
+            response.setHomeSourceGroupName(homeSourceGroup.getName());
+        }
+
+        var homeSourceMatch = entity.getHomeSourceMatch();
+        if (homeSourceMatch != null) {
+            response.setHomeSourceMatchId(homeSourceMatch.getId());
+            response.setHomeSourceMatchNumber(homeSourceMatch.getMatchNumber());
+        }
+
+        var awaySourceType = entity.getAwaySourceType();
+        response.setAwaySourceType(awaySourceType == null ? null : awaySourceType.name());
+        response.setAwaySourceRank(entity.getAwaySourceRank());
+
+        var awaySourceGroup = entity.getAwaySourceGroup();
+        if (awaySourceGroup != null) {
+            response.setAwaySourceGroupId(awaySourceGroup.getId());
+            response.setAwaySourceGroupName(awaySourceGroup.getName());
+        }
+
+        var awaySourceMatch = entity.getAwaySourceMatch();
+        if (awaySourceMatch != null) {
+            response.setAwaySourceMatchId(awaySourceMatch.getId());
+            response.setAwaySourceMatchNumber(awaySourceMatch.getMatchNumber());
+        }
 
         // ==========================================
         // DATE AND TIME
@@ -436,5 +492,46 @@ public class MatchScheduleMapper {
                 .filter(date -> !date.isEmpty())
                 .map(LocalDate::parse)
                 .collect(Collectors.toSet());
+    }
+
+    // ==========================================
+    // 8. STAGE REST CONFIGURATION MAPPING
+    // ==========================================
+
+    public MatchScheduleStageRestConfigResponse toStageRestConfigResponse(
+            MatchScheduleStageRestConfig entity) {
+        if (entity == null) {
+            return null;
+        }
+        MatchScheduleStageRestConfigResponse response =
+                new MatchScheduleStageRestConfigResponse();
+        response.setId(entity.getId());
+        response.setMatchStage(entity.getMatchStage());
+        response.setMinimumRestMinutes(entity.getMinimumRestMinutes());
+        return response;
+    }
+
+    // ==========================================
+    // 9. ENRICHED MATCH SCHEDULE RESPONSE
+    // ==========================================
+
+    // Service supplies persisted child configurations within its transaction.
+    public MatchScheduleResponse toResponse(
+            MatchSchedule entity,
+            List<MatchScheduleStageRestConfig> stageRestConfigs,
+            MatchScheduleKnockoutConfigResponse knockoutConfig) {
+        MatchScheduleResponse response = toResponse(entity);
+        if (response == null) {
+            return null;
+        }
+        if (stageRestConfigs != null) {
+            response.setStageRestConfigs(stageRestConfigs.stream()
+                    .filter(Objects::nonNull)
+                    .sorted(java.util.Comparator.comparing(MatchScheduleStageRestConfig::getMatchStage))
+                    .map(this::toStageRestConfigResponse)
+                    .collect(Collectors.toCollection(java.util.ArrayList::new)));
+        }
+        response.setKnockoutConfig(knockoutConfig);
+        return response;
     }
 }

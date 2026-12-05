@@ -1,4 +1,3 @@
-
 package com.auction.matchschedule.dto.response;
 
 import java.time.LocalDate;
@@ -80,6 +79,25 @@ public class MatchScheduleFixtureResponse {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    // ==========================================
+    // 7. GROUP AND STRUCTURED PARTICIPANT SOURCES
+    // ==========================================
+
+    private UUID tournamentGroupId;
+    private String tournamentGroupName;
+    private String homeSourceType;
+    private UUID homeSourceGroupId;
+    private String homeSourceGroupName;
+    private Integer homeSourceRank;
+    private UUID homeSourceMatchId;
+    private Integer homeSourceMatchNumber;
+    private String awaySourceType;
+    private UUID awaySourceGroupId;
+    private String awaySourceGroupName;
+    private Integer awaySourceRank;
+    private UUID awaySourceMatchId;
+    private Integer awaySourceMatchNumber;
 
     // ==========================================
     // GETTERS AND SETTERS
@@ -280,4 +298,116 @@ public class MatchScheduleFixtureResponse {
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
     }
+
+	public UUID getTournamentGroupId() {
+		return tournamentGroupId;
+	}
+
+	public void setTournamentGroupId(UUID tournamentGroupId) {
+		this.tournamentGroupId = tournamentGroupId;
+	}
+
+	public String getTournamentGroupName() {
+		return tournamentGroupName;
+	}
+
+	public void setTournamentGroupName(String tournamentGroupName) {
+		this.tournamentGroupName = tournamentGroupName;
+	}
+
+	public String getHomeSourceType() {
+		return homeSourceType;
+	}
+
+	public void setHomeSourceType(String homeSourceType) {
+		this.homeSourceType = homeSourceType;
+	}
+
+	public UUID getHomeSourceGroupId() {
+		return homeSourceGroupId;
+	}
+
+	public void setHomeSourceGroupId(UUID homeSourceGroupId) {
+		this.homeSourceGroupId = homeSourceGroupId;
+	}
+
+	public String getHomeSourceGroupName() {
+		return homeSourceGroupName;
+	}
+
+	public void setHomeSourceGroupName(String homeSourceGroupName) {
+		this.homeSourceGroupName = homeSourceGroupName;
+	}
+
+	public Integer getHomeSourceRank() {
+		return homeSourceRank;
+	}
+
+	public void setHomeSourceRank(Integer homeSourceRank) {
+		this.homeSourceRank = homeSourceRank;
+	}
+
+	public UUID getHomeSourceMatchId() {
+		return homeSourceMatchId;
+	}
+
+	public void setHomeSourceMatchId(UUID homeSourceMatchId) {
+		this.homeSourceMatchId = homeSourceMatchId;
+	}
+
+	public Integer getHomeSourceMatchNumber() {
+		return homeSourceMatchNumber;
+	}
+
+	public void setHomeSourceMatchNumber(Integer homeSourceMatchNumber) {
+		this.homeSourceMatchNumber = homeSourceMatchNumber;
+	}
+
+	public String getAwaySourceType() {
+		return awaySourceType;
+	}
+
+	public void setAwaySourceType(String awaySourceType) {
+		this.awaySourceType = awaySourceType;
+	}
+
+	public UUID getAwaySourceGroupId() {
+		return awaySourceGroupId;
+	}
+
+	public void setAwaySourceGroupId(UUID awaySourceGroupId) {
+		this.awaySourceGroupId = awaySourceGroupId;
+	}
+
+	public String getAwaySourceGroupName() {
+		return awaySourceGroupName;
+	}
+
+	public void setAwaySourceGroupName(String awaySourceGroupName) {
+		this.awaySourceGroupName = awaySourceGroupName;
+	}
+
+	public Integer getAwaySourceRank() {
+		return awaySourceRank;
+	}
+
+	public void setAwaySourceRank(Integer awaySourceRank) {
+		this.awaySourceRank = awaySourceRank;
+	}
+
+	public UUID getAwaySourceMatchId() {
+		return awaySourceMatchId;
+	}
+
+	public void setAwaySourceMatchId(UUID awaySourceMatchId) {
+		this.awaySourceMatchId = awaySourceMatchId;
+	}
+
+	public Integer getAwaySourceMatchNumber() {
+		return awaySourceMatchNumber;
+	}
+
+	public void setAwaySourceMatchNumber(Integer awaySourceMatchNumber) {
+		this.awaySourceMatchNumber = awaySourceMatchNumber;
+	}
 }

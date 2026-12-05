@@ -1,14 +1,18 @@
-
 package com.auction.matchschedule.entity;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
 
 import com.auction.entity.BaseEntity;
+import com.auction.matchschedule.enums.MatchFixtureStatus;
+import com.auction.matchschedule.enums.ParticipantSourceType;
+import com.auction.tournamentgroup.entity.TournamentGroup;
 import com.auction.tournamentteam.entity.TournamentTeam;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -104,111 +108,235 @@ public class MatchScheduleFixture extends BaseEntity {
     // FIXTURE STATUS
     // ==========================================
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
-    private String status = "SCHEDULED";
+    private MatchFixtureStatus status = MatchFixtureStatus.SCHEDULED;
 
-	public MatchSchedule getMatchSchedule() {
-		return matchSchedule;
-	}
+    // ==========================================
+    // 7. TOURNAMENT GROUP REFERENCE
+    // ==========================================
 
-	public void setMatchSchedule(MatchSchedule matchSchedule) {
-		this.matchSchedule = matchSchedule;
-	}
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "tournament_group_id")
+    private TournamentGroup tournamentGroup;
 
-	public Integer getMatchNumber() {
-		return matchNumber;
-	}
+    // ==========================================
+    // 8. HOME PARTICIPANT SOURCE
+    // ==========================================
 
-	public void setMatchNumber(Integer matchNumber) {
-		this.matchNumber = matchNumber;
-	}
+    @Enumerated(EnumType.STRING)
+    @Column(name = "home_source_type", length = 30)
+    private ParticipantSourceType homeSourceType;
 
-	public Integer getRoundNumber() {
-		return roundNumber;
-	}
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "home_source_group_id")
+    private TournamentGroup homeSourceGroup;
 
-	public void setRoundNumber(Integer roundNumber) {
-		this.roundNumber = roundNumber;
-	}
+    @Column(name = "home_source_rank")
+    private Integer homeSourceRank;
 
-	public String getMatchStage() {
-		return matchStage;
-	}
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "home_source_match_id")
+    private MatchScheduleFixture homeSourceMatch;
 
-	public void setMatchStage(String matchStage) {
-		this.matchStage = matchStage;
-	}
+    // ==========================================
+    // 9. AWAY PARTICIPANT SOURCE
+    // ==========================================
 
-	public TournamentTeam getHomeTournamentTeam() {
-		return homeTournamentTeam;
-	}
+    @Enumerated(EnumType.STRING)
+    @Column(name = "away_source_type", length = 30)
+    private ParticipantSourceType awaySourceType;
 
-	public void setHomeTournamentTeam(TournamentTeam homeTournamentTeam) {
-		this.homeTournamentTeam = homeTournamentTeam;
-	}
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "away_source_group_id")
+    private TournamentGroup awaySourceGroup;
 
-	public TournamentTeam getAwayTournamentTeam() {
-		return awayTournamentTeam;
-	}
+    @Column(name = "away_source_rank")
+    private Integer awaySourceRank;
 
-	public void setAwayTournamentTeam(TournamentTeam awayTournamentTeam) {
-		this.awayTournamentTeam = awayTournamentTeam;
-	}
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "away_source_match_id")
+    private MatchScheduleFixture awaySourceMatch;
 
-	public String getHomeTeamSource() {
-		return homeTeamSource;
-	}
+        public MatchSchedule getMatchSchedule() {
+                return matchSchedule;
+        }
 
-	public void setHomeTeamSource(String homeTeamSource) {
-		this.homeTeamSource = homeTeamSource;
-	}
+        public void setMatchSchedule(MatchSchedule matchSchedule) {
+                this.matchSchedule = matchSchedule;
+        }
 
-	public String getAwayTeamSource() {
-		return awayTeamSource;
-	}
+        public Integer getMatchNumber() {
+                return matchNumber;
+        }
 
-	public void setAwayTeamSource(String awayTeamSource) {
-		this.awayTeamSource = awayTeamSource;
-	}
+        public void setMatchNumber(Integer matchNumber) {
+                this.matchNumber = matchNumber;
+        }
 
-	public LocalDate getMatchDate() {
-		return matchDate;
-	}
+        public Integer getRoundNumber() {
+                return roundNumber;
+        }
 
-	public void setMatchDate(LocalDate matchDate) {
-		this.matchDate = matchDate;
-	}
+        public void setRoundNumber(Integer roundNumber) {
+                this.roundNumber = roundNumber;
+        }
 
-	public LocalTime getStartTime() {
-		return startTime;
-	}
+        public String getMatchStage() {
+                return matchStage;
+        }
 
-	public void setStartTime(LocalTime startTime) {
-		this.startTime = startTime;
-	}
+        public void setMatchStage(String matchStage) {
+                this.matchStage = matchStage;
+        }
 
-	public LocalTime getEndTime() {
-		return endTime;
-	}
+        public TournamentTeam getHomeTournamentTeam() {
+                return homeTournamentTeam;
+        }
 
-	public void setEndTime(LocalTime endTime) {
-		this.endTime = endTime;
-	}
+        public void setHomeTournamentTeam(TournamentTeam homeTournamentTeam) {
+                this.homeTournamentTeam = homeTournamentTeam;
+        }
 
-	public Integer getGroundNumber() {
-		return groundNumber;
-	}
+        public TournamentTeam getAwayTournamentTeam() {
+                return awayTournamentTeam;
+        }
 
-	public void setGroundNumber(Integer groundNumber) {
-		this.groundNumber = groundNumber;
-	}
+        public void setAwayTournamentTeam(TournamentTeam awayTournamentTeam) {
+                this.awayTournamentTeam = awayTournamentTeam;
+        }
 
-	public String getStatus() {
-		return status;
-	}
+        public String getHomeTeamSource() {
+                return homeTeamSource;
+        }
 
-	public void setStatus(String status) {
-		this.status = status;
-	}
-    
+        public void setHomeTeamSource(String homeTeamSource) {
+                this.homeTeamSource = homeTeamSource;
+        }
+
+        public String getAwayTeamSource() {
+                return awayTeamSource;
+        }
+
+        public void setAwayTeamSource(String awayTeamSource) {
+                this.awayTeamSource = awayTeamSource;
+        }
+
+        public LocalDate getMatchDate() {
+                return matchDate;
+        }
+
+        public void setMatchDate(LocalDate matchDate) {
+                this.matchDate = matchDate;
+        }
+
+        public LocalTime getStartTime() {
+                return startTime;
+        }
+
+        public void setStartTime(LocalTime startTime) {
+                this.startTime = startTime;
+        }
+
+        public LocalTime getEndTime() {
+                return endTime;
+        }
+
+        public void setEndTime(LocalTime endTime) {
+                this.endTime = endTime;
+        }
+
+        public Integer getGroundNumber() {
+                return groundNumber;
+        }
+
+        public void setGroundNumber(Integer groundNumber) {
+                this.groundNumber = groundNumber;
+        }
+
+        public MatchFixtureStatus getStatus() {
+                return status;
+        }
+
+        public void setStatus(MatchFixtureStatus status) {
+                this.status = status;
+        }
+
+
+    // ==========================================
+    // 10. GROUP AND PARTICIPANT SOURCE ACCESSORS
+    // ==========================================
+
+    public TournamentGroup getTournamentGroup() {
+        return tournamentGroup;
+    }
+
+    public void setTournamentGroup(TournamentGroup tournamentGroup) {
+        this.tournamentGroup = tournamentGroup;
+    }
+
+    public ParticipantSourceType getHomeSourceType() {
+        return homeSourceType;
+    }
+
+    public void setHomeSourceType(ParticipantSourceType homeSourceType) {
+        this.homeSourceType = homeSourceType;
+    }
+
+    public TournamentGroup getHomeSourceGroup() {
+        return homeSourceGroup;
+    }
+
+    public void setHomeSourceGroup(TournamentGroup homeSourceGroup) {
+        this.homeSourceGroup = homeSourceGroup;
+    }
+
+    public Integer getHomeSourceRank() {
+        return homeSourceRank;
+    }
+
+    public void setHomeSourceRank(Integer homeSourceRank) {
+        this.homeSourceRank = homeSourceRank;
+    }
+
+    public MatchScheduleFixture getHomeSourceMatch() {
+        return homeSourceMatch;
+    }
+
+    public void setHomeSourceMatch(MatchScheduleFixture homeSourceMatch) {
+        this.homeSourceMatch = homeSourceMatch;
+    }
+
+    public ParticipantSourceType getAwaySourceType() {
+        return awaySourceType;
+    }
+
+    public void setAwaySourceType(ParticipantSourceType awaySourceType) {
+        this.awaySourceType = awaySourceType;
+    }
+
+    public TournamentGroup getAwaySourceGroup() {
+        return awaySourceGroup;
+    }
+
+    public void setAwaySourceGroup(TournamentGroup awaySourceGroup) {
+        this.awaySourceGroup = awaySourceGroup;
+    }
+
+    public Integer getAwaySourceRank() {
+        return awaySourceRank;
+    }
+
+    public void setAwaySourceRank(Integer awaySourceRank) {
+        this.awaySourceRank = awaySourceRank;
+    }
+
+    public MatchScheduleFixture getAwaySourceMatch() {
+        return awaySourceMatch;
+    }
+
+    public void setAwaySourceMatch(MatchScheduleFixture awaySourceMatch) {
+        this.awaySourceMatch = awaySourceMatch;
+    }
+
 }

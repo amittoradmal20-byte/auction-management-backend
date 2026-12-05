@@ -33,6 +33,21 @@ public class PlayoffMatchCountCalculator {
     }
 
     // ==========================================
+    // CALCULATE DYNAMIC PLAYOFF REQUIREMENTS
+    // ==========================================
+
+    public PlayoffMatchCountResult calculate(
+            int totalTeams, String playoffFormat, int qualifyingTeamCount) {
+        validateTotalTeams(totalTeams);
+        PlayoffFormat format = PlayoffFormat.fromValue(playoffFormat);
+        format.validateTeamCount(totalTeams, qualifyingTeamCount);
+        return new PlayoffMatchCountResult(totalTeams, format,
+                format.getQualifyingTeamCount(qualifyingTeamCount),
+                format.getPlayoffMatchCount(qualifyingTeamCount),
+                format.hasPlayoffs());
+    }
+
+    // ==========================================
     // VALIDATE TOTAL TEAMS
     // ==========================================
 

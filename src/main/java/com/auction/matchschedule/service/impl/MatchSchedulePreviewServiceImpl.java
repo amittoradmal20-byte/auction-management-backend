@@ -12,6 +12,8 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.auction.matchschedule.dto.request.MatchScheduleCreateRequest;
@@ -32,6 +34,7 @@ import com.auction.matchschedule.engine.ScheduleSimulationResult;
 import com.auction.matchschedule.engine.SchedulingCalendarConfig;
 import com.auction.matchschedule.engine.SchedulingCalendarConfigFactory;
 import com.auction.matchschedule.enums.MatchStage;
+import com.auction.matchschedule.enums.CompetitionFormat;
 import com.auction.matchschedule.enums.PlayoffFormat;
 import com.auction.matchschedule.service.MatchSchedulePreviewService;
 import com.auction.matchschedule.validator.MatchScheduleConfigurationValidator;
@@ -94,6 +97,21 @@ public class MatchSchedulePreviewServiceImpl implements MatchSchedulePreviewServ
         long startedAt = System.nanoTime();
         // STEP 1: VALIDATE PREVIEW CONFIGURATION
         configurationValidator.validateScheduleConfiguration(request);
+
+        // Temporary compatibility guards until the group-aware engine is integrated.
+        if (request.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Group-based schedule preview is not available yet.");
+        }
+        if (Boolean.TRUE.equals(request.getStageSpecificRestEnabled())
+                && ((request.getLeagueToKnockoutGapMinutes() != null
+                        && request.getLeagueToKnockoutGapMinutes() > 0)
+                    || request.getStageRestConfigs().stream()
+                            .anyMatch(rule -> rule.getMinimumRestMinutes() > 0))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Stage-specific rest enforcement is not available yet.");
+        }
+
         String leagueFormat = configurationValidator.validateLeagueConfiguration(
                 request.getLeagueFormat(), request.getOpponentsToSkip());
         PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(
