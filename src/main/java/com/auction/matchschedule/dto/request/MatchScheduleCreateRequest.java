@@ -4,12 +4,17 @@ package com.auction.matchschedule.dto.request;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 
 import com.auction.matchschedule.enums.SchedulingType;
+import com.auction.matchschedule.enums.CompetitionFormat;
+import com.auction.matchschedule.enums.QualificationMethod;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -115,6 +120,48 @@ public class MatchScheduleCreateRequest {
 	// ==========================================
 
 	private Long randomSeed;
+
+	// ==========================================
+	// 8. COMPETITION AND GROUP CONFIGURATION
+	// ==========================================
+
+	@NotNull
+	private CompetitionFormat competitionFormat = CompetitionFormat.STANDARD_LEAGUE;
+
+	private UUID groupConfigurationId;
+
+	@Min(0)
+	private Long groupConfigurationVersion;
+
+	// ==========================================
+	// 9. QUALIFICATION CONFIGURATION
+	// ==========================================
+
+	private QualificationMethod qualificationMethod;
+
+	@Min(1)
+	private Integer qualifiersPerGroup;
+
+	// ==========================================
+	// 10. KNOCKOUT MAPPING CONFIGURATION
+	// ==========================================
+
+	@Valid
+	private MatchScheduleKnockoutConfigRequest knockoutConfig;
+
+	// ==========================================
+	// 11. STAGE-SPECIFIC REST CONFIGURATION
+	// ==========================================
+
+	@NotNull
+	private Boolean stageSpecificRestEnabled = false;
+
+	@Min(0)
+	private Integer leagueToKnockoutGapMinutes;
+
+	@NotNull
+	@Size(max = 8)
+	private List<@NotNull @Valid MatchScheduleStageRestConfigRequest> stageRestConfigs = new ArrayList<>();
 
 	public UUID getTournamentId() {
 		return tournamentId;
@@ -282,5 +329,77 @@ public class MatchScheduleCreateRequest {
 
 	public void setOpponentsToSkip(Integer opponentsToSkip) {
 	    this.opponentsToSkip = opponentsToSkip;
+	}
+
+	public CompetitionFormat getCompetitionFormat() {
+		return competitionFormat;
+	}
+
+	public void setCompetitionFormat(CompetitionFormat competitionFormat) {
+		this.competitionFormat = competitionFormat;
+	}
+
+	public UUID getGroupConfigurationId() {
+		return groupConfigurationId;
+	}
+
+	public void setGroupConfigurationId(UUID groupConfigurationId) {
+		this.groupConfigurationId = groupConfigurationId;
+	}
+
+	public Long getGroupConfigurationVersion() {
+		return groupConfigurationVersion;
+	}
+
+	public void setGroupConfigurationVersion(Long groupConfigurationVersion) {
+		this.groupConfigurationVersion = groupConfigurationVersion;
+	}
+
+	public QualificationMethod getQualificationMethod() {
+		return qualificationMethod;
+	}
+
+	public void setQualificationMethod(QualificationMethod qualificationMethod) {
+		this.qualificationMethod = qualificationMethod;
+	}
+
+	public Integer getQualifiersPerGroup() {
+		return qualifiersPerGroup;
+	}
+
+	public void setQualifiersPerGroup(Integer qualifiersPerGroup) {
+		this.qualifiersPerGroup = qualifiersPerGroup;
+	}
+
+	public MatchScheduleKnockoutConfigRequest getKnockoutConfig() {
+		return knockoutConfig;
+	}
+
+	public void setKnockoutConfig(MatchScheduleKnockoutConfigRequest knockoutConfig) {
+		this.knockoutConfig = knockoutConfig;
+	}
+
+	public Boolean getStageSpecificRestEnabled() {
+		return stageSpecificRestEnabled;
+	}
+
+	public void setStageSpecificRestEnabled(Boolean stageSpecificRestEnabled) {
+		this.stageSpecificRestEnabled = stageSpecificRestEnabled;
+	}
+
+	public Integer getLeagueToKnockoutGapMinutes() {
+		return leagueToKnockoutGapMinutes;
+	}
+
+	public void setLeagueToKnockoutGapMinutes(Integer leagueToKnockoutGapMinutes) {
+		this.leagueToKnockoutGapMinutes = leagueToKnockoutGapMinutes;
+	}
+
+	public List<MatchScheduleStageRestConfigRequest> getStageRestConfigs() {
+		return stageRestConfigs;
+	}
+
+	public void setStageRestConfigs(List<MatchScheduleStageRestConfigRequest> stageRestConfigs) {
+		this.stageRestConfigs = stageRestConfigs;
 	}
 }

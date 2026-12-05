@@ -49,7 +49,7 @@ public class TournamentGroupServiceImpl implements TournamentGroupService {
     @Override
     public TournamentGroupResponse createGroup(UUID configurationId,
             TournamentGroupCreateRequest request) {
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         String name = normalize(request.getName());
         String description = normalize(request.getDescription());
@@ -99,7 +99,7 @@ public class TournamentGroupServiceImpl implements TournamentGroupService {
     @Override
     public TournamentGroupResponse updateGroup(UUID configurationId, UUID groupId,
             TournamentGroupUpdateRequest request) {
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         TournamentGroup group = support.requireGroup(configurationId, groupId);
         String name = normalize(request.getName());
@@ -126,7 +126,7 @@ public class TournamentGroupServiceImpl implements TournamentGroupService {
     // ==========================================
     @Override
     public void deleteGroup(UUID configurationId, UUID groupId, Long expectedVersion) {
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, expectedVersion);
         TournamentGroup group = support.requireGroup(configurationId, groupId);
         if (groupRepository.countByConfiguration_Id(configurationId) <= 2) {

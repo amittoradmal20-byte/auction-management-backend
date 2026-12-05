@@ -89,7 +89,7 @@ public class TournamentGroupAllocationServiceImpl
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Allocation request is required");
         }
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         ConfigurationSnapshot snapshot = support.loadSnapshot(configuration);
         validator.validateAllocation(configuration, snapshot.groups(),
@@ -196,7 +196,7 @@ public class TournamentGroupAllocationServiceImpl
         if (request == null || request.getRandomSeed() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Confirmation request and seed are required");
         }
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         ConfigurationSnapshot snapshot = support.loadSnapshot(configuration);
         validator.validateRandomAllocation(configuration, snapshot.groups(), snapshot.eligibleTeams());

@@ -16,7 +16,9 @@ public enum PlayoffFormat {
 
     TOP_4_SEMIFINAL(4, 3),
 
-    TOP_4_PLAYOFF(4, 4);
+    TOP_4_PLAYOFF(4, 4),
+
+    SINGLE_ELIMINATION(-1, -1);
 
     // ==========================================
     // PLAYOFF CONFIGURATION
@@ -43,10 +45,12 @@ public enum PlayoffFormat {
     // ==========================================
 
     public int getQualifyingTeamCount() {
+        requireFixedFormat();
         return qualifyingTeamCount;
     }
 
     public int getPlayoffMatchCount() {
+        requireFixedFormat();
         return playoffMatchCount;
     }
 
@@ -55,7 +59,7 @@ public enum PlayoffFormat {
     // ==========================================
 
     public boolean hasPlayoffs() {
-        return playoffMatchCount > 0;
+        return this != NONE;
     }
 
     // ==========================================
@@ -92,6 +96,8 @@ public enum PlayoffFormat {
 
     public void validateTeamCount(int totalTeams) {
 
+        requireFixedFormat();
+
         if (totalTeams < qualifyingTeamCount) {
 
             throw new IllegalArgumentException(
@@ -104,6 +110,53 @@ public enum PlayoffFormat {
                             totalTeams
                     )
             );
+        }
+    }
+    // ==========================================
+    // DYNAMIC SINGLE ELIMINATION CONFIGURATION
+    // ==========================================
+
+    public boolean isDynamic() {
+        return this == SINGLE_ELIMINATION;
+    }
+
+    public int getQualifyingTeamCount(int requestedCount) {
+        if (isDynamic()) {
+            if (requestedCount != 2 && requestedCount != 4
+                    && requestedCount != 8 && requestedCount != 16
+                    && requestedCount != 32) {
+                throw new IllegalArgumentException(
+                        "Single Elimination requires 2, 4, 8, 16 or 32 qualifying teams.");
+            }
+            return requestedCount;
+        }
+        if (requestedCount != qualifyingTeamCount) {
+            throw new IllegalArgumentException(
+                    "Playoff format " + name() + " requires "
+                            + qualifyingTeamCount + " qualifying teams.");
+        }
+        return qualifyingTeamCount;
+    }
+
+    public int getPlayoffMatchCount(int requestedCount) {
+        int count = getQualifyingTeamCount(requestedCount);
+        return isDynamic() ? count - 1 : playoffMatchCount;
+    }
+
+    public void validateTeamCount(int totalTeams, int requestedCount) {
+        int count = getQualifyingTeamCount(requestedCount);
+        if (totalTeams < count) {
+            throw new IllegalArgumentException(
+                    "Playoff format " + name() + " requires at least "
+                            + count + " participating teams, but only "
+                            + totalTeams + " teams are available");
+        }
+    }
+
+    private void requireFixedFormat() {
+        if (isDynamic()) {
+            throw new IllegalArgumentException(
+                    "Single Elimination requires an explicit qualifying team count.");
         }
     }
 }

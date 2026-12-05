@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.auction.exception.ResourceNotFoundException;
 import com.auction.tournament.entity.Tournament;
@@ -216,5 +217,35 @@ public class TournamentGroupServiceSupport {
         response.setTotalAllocatedTeams(snapshot.allocations().size());
         response.setTotalUnallocatedTeams(response.getUnallocatedTeams().size());
         return response;
+    }
+
+    // ==========================================
+    // 8. TOURNAMENT-FIRST WRITE LOCKING
+    // ==========================================
+    // Call before loading mutable entities or roster snapshots.
+    // The caller owns the transaction and the lock lasts until completion.
+    public Tournament requireTournamentForUpdate(UUID tournamentId) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+                || TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("Tournament locking requires an active write transaction.");
+        }
+        return tournamentRepository.findByIdForUpdate(tournamentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tournament not found: " + tournamentId));
+    }
+
+    public TournamentGroupConfiguration requireConfigurationForUpdate(UUID configurationId) {
+        UUID tournamentId = configurationRepository.findTournamentIdByConfigurationId(configurationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group configuration not found: " + configurationId));
+        requireTournamentForUpdate(tournamentId);
+        // Load after acquiring the lock, including after any concurrent deletion.
+        return requireConfiguration(configurationId);
+    }
+
+    public TournamentGroupConfiguration requireEditableConfigurationForUpdate(
+            UUID configurationId, Long expectedVersion) {
+        TournamentGroupConfiguration configuration = requireConfigurationForUpdate(configurationId);
+        validator.validateEditable(configuration);
+        validator.validateVersion(configuration, expectedVersion);
+        return configuration;
     }
 }

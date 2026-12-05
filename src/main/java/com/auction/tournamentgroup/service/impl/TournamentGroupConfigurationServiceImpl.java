@@ -56,7 +56,7 @@ public class TournamentGroupConfigurationServiceImpl
     @Override
     public TournamentGroupConfigurationResponse createConfiguration(
             TournamentGroupConfigurationCreateRequest request) {
-        Tournament tournament = support.requireTournament(request.getTournamentId());
+        Tournament tournament = support.requireTournamentForUpdate(request.getTournamentId());
         String name = normalize(request.getName());
         String description = normalize(request.getDescription());
         validator.validateConfigurationName(tournament.getId(), name, null);
@@ -112,7 +112,7 @@ public class TournamentGroupConfigurationServiceImpl
     @Override
     public TournamentGroupConfigurationResponse updateConfiguration(UUID configurationId,
             TournamentGroupConfigurationUpdateRequest request) {
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         String name = normalize(request.getName());
         String description = normalize(request.getDescription());
@@ -129,7 +129,7 @@ public class TournamentGroupConfigurationServiceImpl
     // ==========================================
     @Override
     public void deleteConfiguration(UUID configurationId, Long expectedVersion) {
-        TournamentGroupConfiguration configuration = support.requireConfiguration(configurationId);
+        TournamentGroupConfiguration configuration = support.requireConfigurationForUpdate(configurationId);
         validator.validateNotLocked(configuration);
         validator.validateVersion(configuration, expectedVersion);
         // Version-checked parent DELETE; database cascades remove groups and allocations.
@@ -144,7 +144,7 @@ public class TournamentGroupConfigurationServiceImpl
     @Override
     public TournamentGroupValidationResponse validateConfiguration(UUID configurationId,
             TournamentGroupVersionRequest request) {
-        TournamentGroupConfiguration configuration = support.requireEditableConfiguration(
+        TournamentGroupConfiguration configuration = support.requireEditableConfigurationForUpdate(
                 configurationId, request.getExpectedVersion());
         ConfigurationSnapshot snapshot = support.loadSnapshot(configuration);
         TournamentGroupValidationResponse response = validator.validateReadiness(configuration,
@@ -164,7 +164,7 @@ public class TournamentGroupConfigurationServiceImpl
     @Override
     public TournamentGroupConfigurationResponse reopenConfiguration(UUID configurationId,
             TournamentGroupVersionRequest request) {
-        TournamentGroupConfiguration configuration = support.requireConfiguration(configurationId);
+        TournamentGroupConfiguration configuration = support.requireConfigurationForUpdate(configurationId);
         validator.validateReopen(configuration);
         validator.validateVersion(configuration, request.getExpectedVersion());
         configuration.setStatus(TournamentGroupConfigurationStatus.DRAFT);

@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.auction.auctionplayer.enums.AuctionPlayerStatus;
@@ -20,6 +22,8 @@ import com.auction.team.repository.TeamRepository;
 import com.auction.tournament.entity.Tournament;
 import com.auction.tournament.enums.TournamentStatus;
 import com.auction.tournament.repository.TournamentRepository;
+import com.auction.tournamentgroup.repository.TournamentGroupConfigurationRepository;
+import com.auction.tournamentgroup.enums.TournamentGroupConfigurationStatus;
 import com.auction.tournamentteam.dto.TournamentTeamAuctionEligibilityResponse;
 import com.auction.tournamentteam.dto.TournamentTeamCreateRequest;
 import com.auction.tournamentteam.dto.TournamentTeamResponse;
@@ -41,13 +45,16 @@ public class TournamentTeamServiceImpl
     private final TournamentTeamMapper tournamentTeamMapper;
     private final AuctionPlayerRepository auctionPlayerRepository;
 
+    private final TournamentGroupConfigurationRepository groupConfigurationRepository;
+
     public TournamentTeamServiceImpl(
             TournamentTeamRepository tournamentTeamRepository,
             TournamentRepository tournamentRepository,
             TeamRepository teamRepository,
             UserRepository userRepository,
             TournamentTeamMapper tournamentTeamMapper,
-            AuctionPlayerRepository auctionPlayerRepository) {
+            AuctionPlayerRepository auctionPlayerRepository,
+            TournamentGroupConfigurationRepository groupConfigurationRepository) {
 
         this.tournamentTeamRepository = tournamentTeamRepository;
         this.tournamentRepository = tournamentRepository;
@@ -55,6 +62,7 @@ public class TournamentTeamServiceImpl
         this.userRepository = userRepository;
         this.tournamentTeamMapper = tournamentTeamMapper;
         this.auctionPlayerRepository = auctionPlayerRepository;
+        this.groupConfigurationRepository = groupConfigurationRepository;
     }
 
     @Override
@@ -62,10 +70,10 @@ public class TournamentTeamServiceImpl
             TournamentTeamCreateRequest request) {
 
         /*
-         * 1. Load tournament
+         * 1. Load and lock tournament
          */
         Tournament tournament =
-                tournamentRepository.findById(
+                tournamentRepository.findByIdForUpdate(
                         request.getTournamentId())
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
@@ -80,6 +88,8 @@ public class TournamentTeamServiceImpl
             throw new BusinessException(
                     "Teams can only be added while tournament is in DRAFT");
         }
+
+        validateRosterMutable(tournament.getId());
 
         /*
          * 3. Check maximum number of teams
@@ -219,14 +229,12 @@ public class TournamentTeamServiceImpl
             UUID id,
             TournamentTeamUpdateRequest request) {
 
+        Tournament tournament = lockTournamentForTeam(id);
         TournamentTeam tournamentTeam =
                 tournamentTeamRepository.findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Tournament team not found"));
-
-        Tournament tournament =
-                tournamentTeam.getTournament();
 
         /*
          * Status changes are allowed only while
@@ -237,6 +245,14 @@ public class TournamentTeamServiceImpl
 
             throw new BusinessException(
                     "Tournament team can only be updated while tournament is in DRAFT");
+        }
+
+        if (request.getStatus() == null) {
+            throw new IllegalArgumentException("Tournament team status is required.");
+        }
+        if ((tournamentTeam.getStatus() == TournamentTeamStatus.ACTIVE)
+                != (request.getStatus() == TournamentTeamStatus.ACTIVE)) {
+            validateRosterMutable(tournament.getId());
         }
 
         tournamentTeam.setStatus(
@@ -253,14 +269,12 @@ public class TournamentTeamServiceImpl
     @Override
     public void deleteTournamentTeam(UUID id) {
 
+        Tournament tournament = lockTournamentForTeam(id);
         TournamentTeam tournamentTeam =
                 tournamentTeamRepository.findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Tournament team not found"));
-
-        Tournament tournament =
-                tournamentTeam.getTournament();
 
         /*
          * Teams can only be removed while
@@ -273,6 +287,9 @@ public class TournamentTeamServiceImpl
                     "Team can only be removed while tournament is in DRAFT");
         }
 
+        if (tournamentTeam.getStatus() == TournamentTeamStatus.ACTIVE) {
+            validateRosterMutable(tournament.getId());
+        }
         tournamentTeamRepository.delete(
                 tournamentTeam);
     }
@@ -352,5 +369,24 @@ public class TournamentTeamServiceImpl
         response.setEligibilityMessage(eligibilityMessage);
 
         return response;
+    }
+    // ==========================================
+    // TOURNAMENT ROSTER LOCKING HELPERS
+    // ==========================================
+    private Tournament lockTournamentForTeam(UUID id) {
+        UUID tournamentId = tournamentTeamRepository.findTournamentIdByTeamId(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Tournament team not found"));
+        return tournamentRepository.findByIdForUpdate(tournamentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Tournament not found"));
+    }
+
+    private void validateRosterMutable(UUID tournamentId) {
+        if (groupConfigurationRepository.existsByTournament_IdAndStatus(
+                tournamentId, TournamentGroupConfigurationStatus.LOCKED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Active tournament roster cannot be changed while a group configuration is locked.");
+        }
     }
 }

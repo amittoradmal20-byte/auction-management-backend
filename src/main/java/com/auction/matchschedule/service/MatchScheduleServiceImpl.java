@@ -18,8 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.auction.matchschedule.dto.request.MatchScheduleCreateRequest;
 import com.auction.matchschedule.dto.request.MatchScheduleGenerateRequest;
+import com.auction.matchschedule.dto.request.MatchScheduleKnockoutConfigRequest;
+import com.auction.matchschedule.dto.request.MatchScheduleStageRestConfigRequest;
 import com.auction.matchschedule.dto.response.MatchScheduleFixtureResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleGenerationResponse;
+import com.auction.matchschedule.dto.response.MatchScheduleKnockoutConfigResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleResponse;
 import com.auction.matchschedule.dto.response.MatchScheduleTeamDrawResponse;
 
@@ -34,9 +37,18 @@ import com.auction.matchschedule.engine.CalendarFixtureAllocator.AllocatedFixtur
 import com.auction.matchschedule.entity.MatchSchedule;
 import com.auction.matchschedule.entity.MatchScheduleExcludedDate;
 import com.auction.matchschedule.entity.MatchScheduleFixture;
+import com.auction.matchschedule.entity.MatchScheduleKnockoutConfig;
+import com.auction.matchschedule.entity.MatchScheduleStageRestConfig;
 import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 
 import com.auction.matchschedule.enums.MatchScheduleStatus;
+import com.auction.matchschedule.enums.CompetitionFormat;
+import com.auction.matchschedule.enums.KnockoutMappingStatus;
+import com.auction.matchschedule.service.support.MatchScheduleGroupLockingService;
+import com.auction.matchschedule.service.support.MatchScheduleGroupUnlockingService;
+import com.auction.matchschedule.validator.MatchScheduleGroupConfigurationValidator.ValidatedGroupConfiguration;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import com.auction.matchschedule.enums.MatchStage;
 import com.auction.matchschedule.enums.SchedulingType;
 
@@ -45,6 +57,8 @@ import com.auction.matchschedule.mapper.MatchScheduleMapper;
 import com.auction.matchschedule.repository.MatchScheduleExcludedDateRepository;
 import com.auction.matchschedule.repository.MatchScheduleFixtureRepository;
 import com.auction.matchschedule.repository.MatchScheduleRepository;
+import com.auction.matchschedule.repository.MatchScheduleKnockoutConfigRepository;
+import com.auction.matchschedule.repository.MatchScheduleStageRestConfigRepository;
 import com.auction.matchschedule.repository.MatchScheduleTeamDrawRepository;
 
 import com.auction.matchschedule.validator.MatchScheduleConfigurationValidator;
@@ -68,6 +82,8 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	private final MatchScheduleFixtureRepository fixtureRepository;
 	private final MatchScheduleTeamDrawRepository teamDrawRepository;
 	private final MatchScheduleExcludedDateRepository excludedDateRepository;
+	private final MatchScheduleStageRestConfigRepository stageRestConfigRepository;
+	private final MatchScheduleKnockoutConfigRepository knockoutConfigRepository;
 	private final TournamentRepository tournamentRepository;
 
 	// ==========================================
@@ -89,6 +105,8 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	// ==========================================
 
 	private final MatchScheduleConfigurationValidator configurationValidator;
+	private final MatchScheduleGroupLockingService groupLockingService;
+	private final MatchScheduleGroupUnlockingService groupUnlockingService;
 
 	// ==========================================
 	// CONSTRUCTOR
@@ -99,7 +117,11 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 			MatchScheduleExcludedDateRepository excludedDateRepository, TournamentRepository tournamentRepository,
 			MatchScheduleMapper mapper, RandomTeamDrawGenerator randomTeamDrawGenerator,
 			ScheduleSimulationEngine scheduleSimulationEngine,
-			MatchScheduleConfigurationValidator configurationValidator) {
+			MatchScheduleConfigurationValidator configurationValidator,
+			MatchScheduleGroupLockingService groupLockingService,
+			MatchScheduleStageRestConfigRepository stageRestConfigRepository,
+			MatchScheduleKnockoutConfigRepository knockoutConfigRepository,
+			MatchScheduleGroupUnlockingService groupUnlockingService) {
 
 		this.scheduleRepository = scheduleRepository;
 		this.fixtureRepository = fixtureRepository;
@@ -112,6 +134,10 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 		this.scheduleSimulationEngine = scheduleSimulationEngine;
 		this.configurationValidator = configurationValidator;
+		this.groupLockingService = groupLockingService;
+		this.groupUnlockingService = groupUnlockingService;
+		this.stageRestConfigRepository = stageRestConfigRepository;
+		this.knockoutConfigRepository = knockoutConfigRepository;
 	}
 
 	// ==========================================
@@ -136,6 +162,9 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 		PlayoffFormat playoffFormat = configurationValidator.validatePlayoffConfiguration(request.getPlayoffFormat());
 
+		// Acquire the tournament lock before loading the group configuration.
+		ValidatedGroupConfiguration validatedGroup = groupLockingService.lockForScheduleCreation(request);
+
 		Tournament tournament = tournamentRepository.findById(request.getTournamentId())
 				.orElseThrow(() -> new IllegalArgumentException("Tournament not found: " + request.getTournamentId()));
 
@@ -154,7 +183,22 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 		schedule.setPlayoffFormat(playoffFormat.name());
 
-		schedule.setQualifyingTeamCount(playoffFormat.getQualifyingTeamCount());
+		schedule.setQualifyingTeamCount(playoffFormat.isDynamic()
+                ? playoffFormat.getQualifyingTeamCount(request.getQualifyingTeamCount())
+                : playoffFormat.getQualifyingTeamCount());
+
+        // ==========================================
+        // COMPETITION AND GROUP CONFIGURATION
+        // ==========================================
+        schedule.setCompetitionFormat(request.getCompetitionFormat());
+        if (validatedGroup != null) {
+            schedule.setGroupConfiguration(validatedGroup.configuration());
+            schedule.setGroupConfigurationVersion(validatedGroup.configuration().getVersion());
+        }
+        schedule.setQualificationMethod(request.getQualificationMethod());
+        schedule.setQualifiersPerGroup(request.getQualifiersPerGroup());
+        schedule.setStageSpecificRestEnabled(request.getStageSpecificRestEnabled());
+        schedule.setLeagueToKnockoutGapMinutes(request.getLeagueToKnockoutGapMinutes());
 
 		schedule.setStartDate(request.getStartDate());
 		schedule.setEndDate(request.getEndDate());
@@ -199,7 +243,61 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 			}
 		}
 
+		persistStageRestConfigs(saved, request);
+		persistKnockoutConfig(saved, request);
+
 		return buildScheduleResponse(saved);
+	}
+
+	// ==========================================
+	// 1A. PERSIST STAGE-SPECIFIC REST CONFIGURATION
+	// ==========================================
+
+	private void persistStageRestConfigs(MatchSchedule schedule, MatchScheduleCreateRequest request) {
+
+		// The request has already passed stage-specific rest validation.
+		if (!Boolean.TRUE.equals(request.getStageSpecificRestEnabled())
+				|| request.getStageRestConfigs().isEmpty()) {
+			return;
+		}
+
+		List<MatchScheduleStageRestConfig> configs = new ArrayList<>();
+
+		for (MatchScheduleStageRestConfigRequest rule : request.getStageRestConfigs()) {
+			MatchScheduleStageRestConfig config = new MatchScheduleStageRestConfig();
+			config.setMatchSchedule(schedule);
+			config.setMatchStage(rule.getMatchStage());
+			config.setMinimumRestMinutes(rule.getMinimumRestMinutes());
+			configs.add(config);
+		}
+
+		stageRestConfigRepository.saveAll(configs);
+	}
+
+	// ==========================================
+	// 1B. PERSIST INITIAL KNOCKOUT CONFIGURATION
+	// ==========================================
+
+	private void persistKnockoutConfig(MatchSchedule schedule, MatchScheduleCreateRequest request) {
+
+		if (schedule.getCompetitionFormat() != CompetitionFormat.GROUP_BASED_LEAGUE
+				|| !PlayoffFormat.SINGLE_ELIMINATION.name().equals(schedule.getPlayoffFormat())) {
+			return;
+		}
+
+		// Required mapping preferences have already passed request validation.
+		MatchScheduleKnockoutConfigRequest rule = request.getKnockoutConfig();
+		MatchScheduleKnockoutConfig config = new MatchScheduleKnockoutConfig();
+		config.setMatchSchedule(schedule);
+		config.setMappingMethod(rule.getMappingMethod());
+		config.setMappingTiming(rule.getMappingTiming());
+		config.setAvoidSameGroupInFirstRound(rule.getAvoidSameGroupInFirstRound());
+		config.setMappingStatus(KnockoutMappingStatus.PENDING);
+		config.setRandomSeed(null);
+		config.setConfirmedBy(null);
+		config.setConfirmedAt(null);
+
+		knockoutConfigRepository.save(config);
 	}
 
 	// ==========================================
@@ -234,9 +332,27 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	@Override
 	public MatchScheduleGenerationResponse generateSchedule(UUID scheduleId, MatchScheduleGenerateRequest request) {
 
+		// Serialize generation and deletion for the same tournament.
+		lockTournamentForSchedule(scheduleId);
 		MatchSchedule schedule = findSchedule(scheduleId);
 
-		// Only draft schedules can be generated.
+		// Group-based fixture generation is not available until the group engine is integrated.
+        if (schedule.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Group-based fixture generation is not available yet.");
+        }
+
+        // Do not silently ignore rest constraints unsupported by the current engine.
+        if (Boolean.TRUE.equals(schedule.getStageSpecificRestEnabled())
+                && ((schedule.getLeagueToKnockoutGapMinutes() != null
+                        && schedule.getLeagueToKnockoutGapMinutes() > 0)
+                    || stageRestConfigRepository.findByMatchSchedule_Id(scheduleId)
+                            .stream().anyMatch(rule -> rule.getMinimumRestMinutes() > 0))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Stage-specific rest enforcement is not available yet.");
+        }
+
+        // Only draft schedules can be generated.
 		if (schedule.getStatus() != MatchScheduleStatus.DRAFT) {
 			throw new IllegalStateException("Only DRAFT schedules can be generated.");
 		}
@@ -570,12 +686,48 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 	@Override
 	public void deleteSchedule(UUID scheduleId) {
 
-		throw new UnsupportedOperationException("Schedule deletion is not implemented yet.");
+		UUID tournamentId = lockTournamentForSchedule(scheduleId);
+		MatchSchedule schedule = findSchedule(scheduleId);
+
+		if (schedule.getStatus() != MatchScheduleStatus.DRAFT
+				&& schedule.getStatus() != MatchScheduleStatus.CANCELLED) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT,
+					"Only DRAFT or CANCELLED schedules can be deleted.");
+		}
+
+		UUID configurationId = schedule.getGroupConfiguration() == null
+				? null : schedule.getGroupConfiguration().getId();
+
+		// V18 foreign keys do not cascade schedule deletion.
+		fixtureRepository.deleteByMatchScheduleId(scheduleId);
+		fixtureRepository.flush();
+		teamDrawRepository.deleteByMatchScheduleId(scheduleId);
+		teamDrawRepository.flush();
+		excludedDateRepository.deleteAll(excludedDateRepository
+				.findByMatchScheduleIdOrderByExcludedDateAsc(scheduleId));
+		excludedDateRepository.flush();
+
+		// V27-V29 child configuration foreign keys cascade on deletion.
+		scheduleRepository.delete(schedule);
+		scheduleRepository.flush();
+
+		groupUnlockingService.unlockAfterScheduleDeletion(tournamentId, configurationId);
 	}
 
 	// ==========================================
 	// 10. FIND SCHEDULE
 	// ==========================================
+
+	// Acquire the parent lock before loading a mutable schedule.
+	private UUID lockTournamentForSchedule(UUID scheduleId) {
+		UUID tournamentId = scheduleRepository.findTournamentIdByScheduleId(scheduleId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+						"Match schedule not found: " + scheduleId));
+		tournamentRepository.findByIdForUpdate(tournamentId)
+				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+						"Tournament not found: " + tournamentId));
+		return tournamentId;
+	}
 
 	private MatchSchedule findSchedule(UUID scheduleId) {
 
@@ -589,7 +741,21 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 	private MatchScheduleResponse buildScheduleResponse(MatchSchedule schedule) {
 
-		MatchScheduleResponse response = mapper.toResponse(schedule);
+		List<MatchScheduleStageRestConfig> stageRestConfigs =
+				Boolean.TRUE.equals(schedule.getStageSpecificRestEnabled())
+						? stageRestConfigRepository.findByMatchSchedule_Id(schedule.getId())
+						: List.of();
+
+		MatchScheduleKnockoutConfigResponse knockoutConfig = null;
+
+		if (schedule.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE
+				&& PlayoffFormat.SINGLE_ELIMINATION.name().equals(schedule.getPlayoffFormat())) {
+			knockoutConfig = knockoutConfigRepository.findByMatchSchedule_Id(schedule.getId())
+					.map(this::buildKnockoutConfigResponse)
+					.orElse(null);
+		}
+
+		MatchScheduleResponse response = mapper.toResponse(schedule, stageRestConfigs, knockoutConfig);
 
 		// ==========================================
 		// EXCLUDED DATES
@@ -638,6 +804,26 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
 		response.setTotalMatches(fixtures.size());
 
+		return response;
+	}
+
+	// ==========================================
+	// 11A. BUILD KNOCKOUT CONFIGURATION RESPONSE
+	// ==========================================
+
+	private MatchScheduleKnockoutConfigResponse buildKnockoutConfigResponse(
+			MatchScheduleKnockoutConfig config) {
+
+		MatchScheduleKnockoutConfigResponse response = new MatchScheduleKnockoutConfigResponse();
+		response.setId(config.getId());
+		response.setMappingMethod(config.getMappingMethod());
+		response.setMappingTiming(config.getMappingTiming());
+		response.setMappingStatus(config.getMappingStatus());
+		response.setAvoidSameGroupInFirstRound(config.getAvoidSameGroupInFirstRound());
+		response.setRandomSeed(config.getRandomSeed());
+		response.setVersion(config.getVersion());
+		response.setConfirmedBy(config.getConfirmedBy() == null ? null : config.getConfirmedBy().getId());
+		response.setConfirmedAt(config.getConfirmedAt());
 		return response;
 	}
 

@@ -1,6 +1,7 @@
 package com.auction.tournamentgroup.repository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -41,4 +42,15 @@ public interface TournamentGroupConfigurationRepository
             """, nativeQuery = true)
     boolean existsByNormalizedNameExcludingId(@Param("tournamentId") UUID tournamentId,
             @Param("name") String name, @Param("configurationId") UUID configurationId);
+    // ==========================================
+    // 3. LOCKED CONFIGURATION CHECK
+    // ==========================================
+    boolean existsByTournament_IdAndStatus(
+            UUID tournamentId, TournamentGroupConfigurationStatus status);
+    // ==========================================
+    // 4. TOURNAMENT ID LOOKUP FOR WRITE LOCKING
+    // ==========================================
+    @Query("SELECT c.tournament.id FROM TournamentGroupConfiguration c WHERE c.id = :configurationId")
+    Optional<UUID> findTournamentIdByConfigurationId(
+            @Param("configurationId") UUID configurationId);
 }

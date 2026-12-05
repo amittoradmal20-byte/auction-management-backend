@@ -5,10 +5,14 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 
+import com.auction.matchschedule.enums.CompetitionFormat;
+import com.auction.matchschedule.enums.QualificationMethod;
 import com.auction.matchschedule.enums.MatchScheduleStatus;
 import com.auction.matchschedule.enums.SchedulingType;
 
@@ -118,6 +122,36 @@ public class MatchScheduleResponse {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    // ==========================================
+    // 10. COMPETITION AND GROUP CONFIGURATION
+    // ==========================================
+
+    private CompetitionFormat competitionFormat;
+    private UUID groupConfigurationId;
+    private String groupConfigurationName;
+    private Long groupConfigurationVersion;
+
+    // ==========================================
+    // 11. QUALIFICATION CONFIGURATION
+    // ==========================================
+
+    private QualificationMethod qualificationMethod;
+    private Integer qualifiersPerGroup;
+
+    // ==========================================
+    // 12. KNOCKOUT MAPPING CONFIGURATION
+    // ==========================================
+
+    private MatchScheduleKnockoutConfigResponse knockoutConfig;
+
+    // ==========================================
+    // 13. STAGE-SPECIFIC REST CONFIGURATION
+    // ==========================================
+
+    private Boolean stageSpecificRestEnabled;
+    private Integer leagueToKnockoutGapMinutes;
+    private List<MatchScheduleStageRestConfigResponse> stageRestConfigs = new ArrayList<>();
 
     // ==========================================
     // GETTERS AND SETTERS
@@ -386,5 +420,85 @@ public class MatchScheduleResponse {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public CompetitionFormat getCompetitionFormat() {
+        return competitionFormat;
+    }
+
+    public void setCompetitionFormat(CompetitionFormat competitionFormat) {
+        this.competitionFormat = competitionFormat;
+    }
+
+    public UUID getGroupConfigurationId() {
+        return groupConfigurationId;
+    }
+
+    public void setGroupConfigurationId(UUID groupConfigurationId) {
+        this.groupConfigurationId = groupConfigurationId;
+    }
+
+    public String getGroupConfigurationName() {
+        return groupConfigurationName;
+    }
+
+    public void setGroupConfigurationName(String groupConfigurationName) {
+        this.groupConfigurationName = groupConfigurationName;
+    }
+
+    public Long getGroupConfigurationVersion() {
+        return groupConfigurationVersion;
+    }
+
+    public void setGroupConfigurationVersion(Long groupConfigurationVersion) {
+        this.groupConfigurationVersion = groupConfigurationVersion;
+    }
+
+    public QualificationMethod getQualificationMethod() {
+        return qualificationMethod;
+    }
+
+    public void setQualificationMethod(QualificationMethod qualificationMethod) {
+        this.qualificationMethod = qualificationMethod;
+    }
+
+    public Integer getQualifiersPerGroup() {
+        return qualifiersPerGroup;
+    }
+
+    public void setQualifiersPerGroup(Integer qualifiersPerGroup) {
+        this.qualifiersPerGroup = qualifiersPerGroup;
+    }
+
+    public MatchScheduleKnockoutConfigResponse getKnockoutConfig() {
+        return knockoutConfig;
+    }
+
+    public void setKnockoutConfig(MatchScheduleKnockoutConfigResponse knockoutConfig) {
+        this.knockoutConfig = knockoutConfig;
+    }
+
+    public Boolean getStageSpecificRestEnabled() {
+        return stageSpecificRestEnabled;
+    }
+
+    public void setStageSpecificRestEnabled(Boolean stageSpecificRestEnabled) {
+        this.stageSpecificRestEnabled = stageSpecificRestEnabled;
+    }
+
+    public Integer getLeagueToKnockoutGapMinutes() {
+        return leagueToKnockoutGapMinutes;
+    }
+
+    public void setLeagueToKnockoutGapMinutes(Integer leagueToKnockoutGapMinutes) {
+        this.leagueToKnockoutGapMinutes = leagueToKnockoutGapMinutes;
+    }
+
+    public List<MatchScheduleStageRestConfigResponse> getStageRestConfigs() {
+        return stageRestConfigs;
+    }
+
+    public void setStageRestConfigs(List<MatchScheduleStageRestConfigResponse> stageRestConfigs) {
+        this.stageRestConfigs = stageRestConfigs;
     }
 }
