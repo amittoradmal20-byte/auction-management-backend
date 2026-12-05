@@ -42,6 +42,7 @@ import com.auction.matchschedule.entity.MatchScheduleKnockoutConfig;
 import com.auction.matchschedule.entity.MatchScheduleStageRestConfig;
 import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 
+import com.auction.matchschedule.enums.MatchFixtureStatus;
 import com.auction.matchschedule.enums.MatchScheduleStatus;
 import com.auction.matchschedule.enums.CompetitionFormat;
 import com.auction.matchschedule.enums.KnockoutMappingStatus;
@@ -552,7 +553,7 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
                         fixture.setGroundNumber(allocated.groundNumber());
 
-                        fixture.setStatus("SCHEDULED");
+                        fixture.setStatus(MatchFixtureStatus.SCHEDULED);
 
                         fixtures.add(fixture);
                 }
@@ -577,7 +578,7 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
                         fixture.setStartTime(allocated.startTime());
                         fixture.setEndTime(allocated.endTime());
                         fixture.setGroundNumber(allocated.groundNumber());
-                        fixture.setStatus("SCHEDULED");
+                        fixture.setStatus(MatchFixtureStatus.SCHEDULED);
                         fixtures.add(fixture);
                 }
 

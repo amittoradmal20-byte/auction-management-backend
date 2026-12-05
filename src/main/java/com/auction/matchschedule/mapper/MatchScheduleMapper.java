@@ -1,4 +1,3 @@
-
 package com.auction.matchschedule.mapper;
 
 import java.time.DayOfWeek;
@@ -209,7 +208,7 @@ public class MatchScheduleMapper {
         );
 
         response.setStatus(
-                entity.getStatus()
+                entity.getStatus() == null ? null : entity.getStatus().name()
         );
 
         // ==========================================
@@ -287,6 +286,48 @@ public class MatchScheduleMapper {
         response.setAwayTeamSource(
                 entity.getAwayTeamSource()
         );
+
+        // ==========================================
+        // GROUP AND STRUCTURED PARTICIPANT SOURCES
+        // ==========================================
+
+        var group = entity.getTournamentGroup();
+        if (group != null) {
+            response.setTournamentGroupId(group.getId());
+            response.setTournamentGroupName(group.getName());
+        }
+
+        var homeSourceType = entity.getHomeSourceType();
+        response.setHomeSourceType(homeSourceType == null ? null : homeSourceType.name());
+        response.setHomeSourceRank(entity.getHomeSourceRank());
+
+        var homeSourceGroup = entity.getHomeSourceGroup();
+        if (homeSourceGroup != null) {
+            response.setHomeSourceGroupId(homeSourceGroup.getId());
+            response.setHomeSourceGroupName(homeSourceGroup.getName());
+        }
+
+        var homeSourceMatch = entity.getHomeSourceMatch();
+        if (homeSourceMatch != null) {
+            response.setHomeSourceMatchId(homeSourceMatch.getId());
+            response.setHomeSourceMatchNumber(homeSourceMatch.getMatchNumber());
+        }
+
+        var awaySourceType = entity.getAwaySourceType();
+        response.setAwaySourceType(awaySourceType == null ? null : awaySourceType.name());
+        response.setAwaySourceRank(entity.getAwaySourceRank());
+
+        var awaySourceGroup = entity.getAwaySourceGroup();
+        if (awaySourceGroup != null) {
+            response.setAwaySourceGroupId(awaySourceGroup.getId());
+            response.setAwaySourceGroupName(awaySourceGroup.getName());
+        }
+
+        var awaySourceMatch = entity.getAwaySourceMatch();
+        if (awaySourceMatch != null) {
+            response.setAwaySourceMatchId(awaySourceMatch.getId());
+            response.setAwaySourceMatchNumber(awaySourceMatch.getMatchNumber());
+        }
 
         // ==========================================
         // DATE AND TIME

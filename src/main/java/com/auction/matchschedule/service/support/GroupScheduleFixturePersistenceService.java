@@ -28,6 +28,7 @@ import com.auction.matchschedule.entity.MatchSchedule;
 import com.auction.matchschedule.entity.MatchScheduleFixture;
 import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 
+import com.auction.matchschedule.enums.MatchFixtureStatus;
 import com.auction.matchschedule.enums.CompetitionFormat;
 import com.auction.matchschedule.enums.MatchStage;
 import com.auction.matchschedule.enums.ParticipantSourceType;
@@ -558,7 +559,7 @@ public class GroupScheduleFixturePersistenceService {
             fixture.setGroundNumber(
                     allocated.groundNumber());
 
-            fixture.setStatus("SCHEDULED");
+            fixture.setStatus(MatchFixtureStatus.SCHEDULED);
 
             fixtures.add(fixture);
         }
@@ -686,7 +687,7 @@ public class GroupScheduleFixturePersistenceService {
         fixture.setGroundNumber(
                 slot.groundNumber());
 
-        fixture.setStatus("SCHEDULED");
+        fixture.setStatus(MatchFixtureStatus.SCHEDULED);
 
         // Knockout fixtures do not belong to a league group.
 

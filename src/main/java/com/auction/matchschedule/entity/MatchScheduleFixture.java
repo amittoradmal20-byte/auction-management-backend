@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 
 import com.auction.entity.BaseEntity;
+import com.auction.matchschedule.enums.MatchFixtureStatus;
 import com.auction.matchschedule.enums.ParticipantSourceType;
 import com.auction.tournamentgroup.entity.TournamentGroup;
 import com.auction.tournamentteam.entity.TournamentTeam;
@@ -107,8 +108,9 @@ public class MatchScheduleFixture extends BaseEntity {
     // FIXTURE STATUS
     // ==========================================
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
-    private String status = "SCHEDULED";
+    private MatchFixtureStatus status = MatchFixtureStatus.SCHEDULED;
 
     // ==========================================
     // 7. TOURNAMENT GROUP REFERENCE
@@ -252,11 +254,11 @@ public class MatchScheduleFixture extends BaseEntity {
                 this.groundNumber = groundNumber;
         }
 
-        public String getStatus() {
+        public MatchFixtureStatus getStatus() {
                 return status;
         }
 
-        public void setStatus(String status) {
+        public void setStatus(MatchFixtureStatus status) {
                 this.status = status;
         }
 

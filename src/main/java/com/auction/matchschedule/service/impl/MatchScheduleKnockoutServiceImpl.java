@@ -17,6 +17,8 @@ import com.auction.matchschedule.engine.knockout.*;
 import com.auction.matchschedule.engine.knockout.model.*;
 import com.auction.matchschedule.mapper.MatchScheduleKnockoutMapper;
 import com.auction.matchschedule.service.MatchScheduleKnockoutService;
+import com.auction.matchschedule.service.support.DeferredKnockoutFixtureUpdateService;
+import com.auction.matchschedule.validator.LeagueCompletionValidator;
 import com.auction.tournamentgroup.service.support.TournamentGroupServiceSupport;
 import com.auction.tournamentgroup.enums.TournamentGroupConfigurationStatus;
 import com.auction.tournamentgroup.entity.TournamentGroup;
@@ -38,6 +40,8 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
     private final DynamicKnockoutBracketGenerator brackets;
     private final MatchScheduleKnockoutMapper mapper;
     private final UserRepository users;
+    private final LeagueCompletionValidator leagueCompletionValidator;
+    private final DeferredKnockoutFixtureUpdateService deferredFixtureUpdateService;
     public MatchScheduleKnockoutServiceImpl(MatchScheduleRepository schedules,
             MatchScheduleKnockoutConfigRepository configs,
             MatchScheduleKnockoutMappingRepository mappings,
@@ -48,7 +52,9 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
             RandomKnockoutMappingEngine random,
             DynamicKnockoutBracketGenerator brackets,
             MatchScheduleKnockoutMapper mapper,
-            UserRepository users) {
+            UserRepository users,
+            LeagueCompletionValidator leagueCompletionValidator,
+            DeferredKnockoutFixtureUpdateService deferredFixtureUpdateService) {
         this.schedules = schedules;
         this.configs = configs;
         this.mappings = mappings;
@@ -60,6 +66,8 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
         this.brackets = brackets;
         this.mapper = mapper;
         this.users = users;
+        this.leagueCompletionValidator = Objects.requireNonNull(leagueCompletionValidator);
+        this.deferredFixtureUpdateService = Objects.requireNonNull(deferredFixtureUpdateService);
     }
     // 2. READ OPERATIONS
     @Override public MatchScheduleKnockoutConfigResponse getConfiguration(UUID id) { return mapper.configuration(load(id, false).config()); }
@@ -96,11 +104,16 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
     @Override @Transactional public KnockoutMappingResponse confirmMapping(UUID id, KnockoutMappingConfirmRequest r) {
         var c = load(id, true); editable(c, r.getExpectedVersion(), c.config().getMappingMethod());
         if (c.config().getMappingStatus() != KnockoutMappingStatus.DRAFT) throw conflict("Save mapping before confirmation.");
-        if (c.config().getMappingTiming() == KnockoutMappingTiming.AFTER_LEAGUE) throw conflict("Verified league completion is not available yet.");
-        if (c.config().getMatchSchedule().getStatus() != MatchScheduleStatus.DRAFT) throw conflict("Before-league confirmation requires a draft schedule.");
+
         var m = saved(c);
         if (m == null) throw conflict("Mapping is incomplete.");
-        c.config().setConfirmedBy(currentUser()); c.config().setConfirmedAt(LocalDateTime.now());
+        var confirmedBy = currentUser();
+        // Update deferred fixtures before locking the mapping, in the same transaction.
+        if (c.config().getMappingTiming() == KnockoutMappingTiming.AFTER_LEAGUE) {
+            requireVerifiedLeagueResults(c.config().getMatchSchedule());
+            deferredFixtureUpdateService.update(c.config().getMatchSchedule(), c.config(), m);
+        }
+        c.config().setConfirmedBy(confirmedBy); c.config().setConfirmedAt(LocalDateTime.now());
         c.config().setMappingStatus(KnockoutMappingStatus.LOCKED); touch(c.config());
         return mapper.mapping(c.config(), c.request(), m, false);
     }
@@ -138,8 +151,16 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
         if (c.config().getMappingMethod() != method) throw conflict("Mapping method mismatch.");
         var schedule = c.config().getMatchSchedule();
         if (schedule.getStatus() == MatchScheduleStatus.CANCELLED || schedule.getStatus() == MatchScheduleStatus.COMPLETED) throw conflict("Schedule is closed.");
-        if (c.config().getMappingTiming() == KnockoutMappingTiming.BEFORE_LEAGUE && schedule.getStatus() != MatchScheduleStatus.DRAFT) throw conflict("Before-league mapping requires a draft schedule.");
-        if (fixtures.existsByMatchSchedule_IdAndMatchStageNot(schedule.getId(), MatchStage.LEAGUE.name())) throw conflict("Knockout fixtures already exist; mapping integration is required.");
+        if (c.config().getMappingTiming() == KnockoutMappingTiming.BEFORE_LEAGUE) {
+            if (schedule.getStatus() != MatchScheduleStatus.DRAFT) throw conflict("Before-league mapping requires a draft schedule.");
+            if (fixtures.existsByMatchSchedule_IdAndMatchStageNot(schedule.getId(), MatchStage.LEAGUE.name())) throw conflict("Knockout fixtures already exist.");
+        } else if (c.config().getMappingTiming() == KnockoutMappingTiming.AFTER_LEAGUE) {
+            if (schedule.getStatus() != MatchScheduleStatus.IN_PROGRESS) throw conflict("After-league mapping requires an in-progress schedule.");
+            leagueCompletionValidator.requireCompleted(schedule);
+            if (!fixtures.existsByMatchSchedule_IdAndMatchStageNot(schedule.getId(), MatchStage.LEAGUE.name())) throw conflict("Deferred knockout fixtures are required.");
+        } else {
+            throw conflict("Unsupported knockout mapping timing.");
+        }
     }
     private KnockoutMappingResult submitted(Context c, KnockoutMappingMethod method, Long seed, List<KnockoutMappingSlotRequest> rows) {
         if (rows == null) throw bad("Mappings required.");
@@ -174,7 +195,14 @@ public class MatchScheduleKnockoutServiceImpl implements MatchScheduleKnockoutSe
         var now = LocalDateTime.now(); var previous = c.getUpdatedAt();
         c.setUpdatedAt(previous != null && !now.isAfter(previous) ? previous.plusNanos(1000) : now); configs.flush();
     }
-    // 7. AUTHENTICATION AND ERRORS
+    // 7. VERIFIED LEAGUE RESULT GATE
+    private void requireVerifiedLeagueResults(MatchSchedule schedule) {
+        leagueCompletionValidator.requireCompleted(schedule);
+        // Fail closed until authoritative match-result verification is implemented.
+        // Fixture completion status alone is not sufficient evidence.
+        throw conflict("Verified league results are not available yet.");
+    }
+    // 8. AUTHENTICATION AND ERRORS
     private UserAccount currentUser() {
         var a = SecurityContextHolder.getContext().getAuthentication();
         if (a == null || !a.isAuthenticated() || a instanceof AnonymousAuthenticationToken) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
