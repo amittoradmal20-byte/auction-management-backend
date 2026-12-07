@@ -1,7 +1,12 @@
-
 package com.auction.matchschedule.dto.request;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+
 import lombok.Getter;
 import lombok.Setter;
 
@@ -51,28 +56,68 @@ public class MatchScheduleGenerateRequest {
     )
     private Integer minimumMatchesBetweenAppearances;
 
-	public Long getRandomSeed() {
-		return randomSeed;
-	}
+    // ==========================================
+    // 4. FIXTURE POSITION PREFERENCES
+    // ==========================================
 
-	public void setRandomSeed(Long randomSeed) {
-		this.randomSeed = randomSeed;
-	}
+    /**
+     * Optional match position preferences.
+     *
+     * An empty list preserves the existing
+     * schedule generation behaviour.
+     *
+     * Multiple fixture preferences are supported.
+     */
+    @Valid
+    private List<@NotNull @Valid FixturePreferenceRequest>
+            fixturePreferences = new ArrayList<>();
 
-	public Boolean getRegenerate() {
-		return regenerate;
-	}
+    // ==========================================
+    // 5. EXISTING GETTERS AND SETTERS
+    // ==========================================
 
-	public void setRegenerate(Boolean regenerate) {
-		this.regenerate = regenerate;
-	}
+    public Long getRandomSeed() {
+        return randomSeed;
+    }
 
-	public Integer getMinimumMatchesBetweenAppearances() {
-		return minimumMatchesBetweenAppearances;
-	}
+    public void setRandomSeed(Long randomSeed) {
+        this.randomSeed = randomSeed;
+    }
 
-	public void setMinimumMatchesBetweenAppearances(Integer minimumMatchesBetweenAppearances) {
-		this.minimumMatchesBetweenAppearances = minimumMatchesBetweenAppearances;
-	}
+    public Boolean getRegenerate() {
+        return regenerate;
+    }
+
+    public void setRegenerate(Boolean regenerate) {
+        this.regenerate = regenerate;
+    }
+
+    public Integer getMinimumMatchesBetweenAppearances() {
+        return minimumMatchesBetweenAppearances;
+    }
+
+    public void setMinimumMatchesBetweenAppearances(
+            Integer minimumMatchesBetweenAppearances) {
+
+        this.minimumMatchesBetweenAppearances =
+                minimumMatchesBetweenAppearances;
+    }
+
+    // ==========================================
+    // 6. FIXTURE PREFERENCE GETTERS AND SETTERS
+    // ==========================================
+
+    public List<FixturePreferenceRequest> getFixturePreferences() {
+        return fixturePreferences;
+    }
+
+    public void setFixturePreferences(
+            List<FixturePreferenceRequest> fixturePreferences) {
+
+        this.fixturePreferences =
+                fixturePreferences == null
+                        ? new ArrayList<>()
+                        : new ArrayList<>(fixturePreferences);
+    }
 
 }

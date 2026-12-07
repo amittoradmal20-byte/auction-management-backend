@@ -54,6 +54,8 @@ import org.openpdf.text.pdf.PdfPTable;
 import org.openpdf.text.pdf.PdfWriter;
 import com.auction.matchschedule.util.pdf.MatchSchedulePdfFooter;
 
+import com.auction.matchschedule.enums.MatchStage;
+
 import com.auction.matchschedule.dto.response.MatchScheduleResponse;
 
 import com.auction.matchschedule.dto.response.MatchScheduleFixtureResponse;
@@ -63,6 +65,7 @@ import com.auction.matchschedule.service.MatchScheduleService;
 import com.auction.matchschedule.service.MatchSchedulePdfService;
 
 import com.auction.matchschedule.util.pdf.PdfImageUtil;
+import com.auction.matchschedule.util.pdf.GroupSchedulePdfRenderer;
 
 import com.auction.matchschedule.util.pdf.PdfStyleUtil;
 
@@ -197,7 +200,8 @@ public class MatchSchedulePdfServiceImpl
             Image tournamentWatermark = pdfImageUtil.loadImage(
                     schedule.getTournamentLogoUrl(), 260f, 260f, imageCache);
             writer.setPageEvent(new MatchSchedulePdfFooter(
-                    resolveTournamentName(schedule), tournamentWatermark
+                    resolveTournamentName(schedule), tournamentWatermark,
+                    "GROUP_BASED_LEAGUE".equals(String.valueOf(schedule.getCompetitionFormat()))
             ));
             // PDF metadata
             document.addTitle(
@@ -215,7 +219,20 @@ public class MatchSchedulePdfServiceImpl
             );
             document.open();
             // Professional tournament and team branding
-            if (selectedTeam != null) {
+            GroupSchedulePdfRenderer groupRenderer =
+                    "GROUP_BASED_LEAGUE".equals(String.valueOf(schedule.getCompetitionFormat()))
+                            ? new GroupSchedulePdfRenderer(pdfImageUtil) : null;
+            if (groupRenderer != null) {
+                groupRenderer.addHeader(
+                        document, schedule, selectedTeam, imageCache,
+                        resolveTournamentName(schedule),
+                        resolveSelectedTeamName(selectedTeam),
+                        resolveScheduleSubtitle(selectedTeam, matchDate),
+                        matchDate == null
+                                ? "Schedule Period: " + formatDate(schedule.getStartDate())
+                                    + " - " + formatDate(schedule.getEndDate())
+                                : "Selected Date: " + formatDate(matchDate));
+            } else if (selectedTeam != null) {
                 addCompactTeamHeader(document, schedule, selectedTeam, matchDate, imageCache);
             } else {
                 addTournamentHeader(document, schedule, selectedTeam, matchDate, imageCache);
@@ -224,22 +241,22 @@ public class MatchSchedulePdfServiceImpl
             // Overall tournament information
             if (selectedTeam != null) {
                 addCompactTeamSummary(document, schedule, filteredFixtures, matchDate, tournamentTeamId);
-                addCompactTournamentOverview(document, schedule, allFixtures.size(), matchDate);
+                addCompactTournamentOverview(document, schedule, allFixtures.size(), matchDate, groupRenderer);
             } else {
-                addScheduleInformation(document, schedule, allFixtures);
+                addScheduleInformation(document, schedule, allFixtures, groupRenderer);
                 addFilterInformation(document, filteredFixtures, selectedTeam, matchDate);
             }
             // Showcase only for the complete schedule.
             if (tournamentTeamId == null && matchDate == null) {
-                addParticipatingTeams(document, allFixtures, imageCache);
-                addPlayoffRoadmap(document, allFixtures);
+                addParticipatingTeams(document, allFixtures, imageCache, groupRenderer);
+                addPlayoffRoadmap(document, allFixtures, groupRenderer);
             }
             // Filtered match fixtures
             addMatchFixtures(
                     document,
                     allFixtures,
                     filteredFixtures,
-                    imageCache, tournamentTeamId
+                    imageCache, tournamentTeamId, groupRenderer
             );
             document.close();
             byte[] pdfBytes =
@@ -521,7 +538,7 @@ public class MatchSchedulePdfServiceImpl
     }
 
     private void addCompactTournamentOverview(Document document, MatchScheduleResponse schedule,
-            int totalFixtures, LocalDate matchDate) throws Exception {
+            int totalFixtures, LocalDate matchDate, GroupSchedulePdfRenderer groupRenderer) throws Exception {
         PdfPTable overview = new PdfPTable(12);
         overview.setWidthPercentage(100);
         overview.setKeepTogether(true);
@@ -531,9 +548,21 @@ public class MatchSchedulePdfServiceImpl
         addTournamentOverviewCard(overview, "League Matches", schedule.getTotalLeagueMatches(), false);
         addTournamentOverviewCard(overview, "Playoff Matches", schedule.getTotalPlayoffMatches(), false);
         addTournamentOverviewCard(overview, "Total Fixtures", totalFixtures, true);
+        if (groupRenderer != null) {
+            float width = document.right() - document.left();
+            PdfPCell name = groupRenderer.createScheduleNameCell(safeText(schedule.getName()), width);
+            name.setColspan(12);
+            overview.addCell(name);
+            PdfPCell period = createInformationCell("Tournament Period",
+                    formatDate(schedule.getStartDate()) + " - " + formatDate(schedule.getEndDate()));
+            period.setColspan(12);
+            period.setPadding(3f);
+            overview.addCell(period);
+        } else {
         addOverviewInformation(overview, "Schedule Name", safeText(schedule.getName()));
         addOverviewInformation(overview, "Tournament Period",
                 formatDate(schedule.getStartDate()) + " - " + formatDate(schedule.getEndDate()));
+        }
         addOverviewInformation(overview, "League Format", formatLabel(schedule.getLeagueFormat()));
         addOverviewInformation(overview, "Playoff Format", formatLabel(schedule.getPlayoffFormat()));
         addTeamSummaryNote(overview, "Selected Date: " + (matchDate == null ? "All Dates" : formatDate(matchDate))
@@ -906,22 +935,35 @@ public class MatchSchedulePdfServiceImpl
     private void addScheduleInformation(
             Document document,
             MatchScheduleResponse schedule,
-            List<MatchScheduleFixtureResponse> fixtures)
+            List<MatchScheduleFixtureResponse> fixtures,
+            GroupSchedulePdfRenderer groupRenderer)
             throws Exception {
 
-        PdfPTable information = new PdfPTable(2);
+        PdfPTable information = new PdfPTable(groupRenderer == null ? 2 : 6);
         information.setWidthPercentage(100);
         information.setKeepTogether(true);
         information.setSpacingAfter(PdfStyleUtil.SMALL_SPACING);
         information.addCell(PdfStyleUtil.createPremiumSectionHeader(
-                "TOURNAMENT SCHEDULE INFORMATION", 2));
+                "TOURNAMENT SCHEDULE INFORMATION", groupRenderer == null ? 2 : 6));
 
-        addInformationRow(information, "Schedule Name", safeText(schedule.getName()),
-                "Status", safeText(schedule.getStatus()));
-        addInformationRow(information, "Start Date", formatDate(schedule.getStartDate()),
-                "End Date", formatDate(schedule.getEndDate()));
-        addInformationRow(information, "League Format", formatLabel(schedule.getLeagueFormat()),
-                "Playoff Format", formatLabel(schedule.getPlayoffFormat()));
+        if (groupRenderer != null) {
+            float width = document.right() - document.left();
+            PdfPCell name = groupRenderer.createScheduleNameCell(safeText(schedule.getName()), width);
+            name.setColspan(6);
+            information.addCell(name);
+            addSpanningInformation(information, "Status", safeText(schedule.getStatus()), 2);
+            addSpanningInformation(information, "Start Date", formatDate(schedule.getStartDate()), 2);
+            addSpanningInformation(information, "End Date", formatDate(schedule.getEndDate()), 2);
+            addSpanningInformation(information, "League Format", formatLabel(schedule.getLeagueFormat()), 3);
+            addSpanningInformation(information, "Playoff Format", formatLabel(schedule.getPlayoffFormat()), 3);
+        } else {
+            addInformationRow(information, "Schedule Name", safeText(schedule.getName()),
+                    "Status", safeText(schedule.getStatus()));
+            addInformationRow(information, "Start Date", formatDate(schedule.getStartDate()),
+                    "End Date", formatDate(schedule.getEndDate()));
+            addInformationRow(information, "League Format", formatLabel(schedule.getLeagueFormat()),
+                    "Playoff Format", formatLabel(schedule.getPlayoffFormat()));
+        }
         document.add(information);
         addTournamentSummary(document, schedule, fixtures);
     }
@@ -947,7 +989,8 @@ public class MatchSchedulePdfServiceImpl
 
     private void addParticipatingTeams(Document document,
             List<MatchScheduleFixtureResponse> fixtures,
-            Map<String, Image> imageCache) throws Exception {
+            Map<String, Image> imageCache,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
         Map<UUID, ShowcaseTeam> teams = new HashMap<>();
         for (MatchScheduleFixtureResponse fixture : fixtures) {
             collectShowcaseTeam(teams, fixture.getHomeTournamentTeamId(),
@@ -960,13 +1003,25 @@ public class MatchSchedulePdfServiceImpl
         if (teams.isEmpty()) {
             return;
         }
+        if (groupRenderer != null) {
+            addGroupedParticipatingTeams(document, fixtures, teams,
+                    imageCache, groupRenderer);
+            return;
+        }
         List<ShowcaseTeam> ordered = new ArrayList<>(teams.values());
         ordered.sort(Comparator.comparing(ShowcaseTeam::name,
                 String.CASE_INSENSITIVE_ORDER)
                 .thenComparing(ShowcaseTeam::shortName));
         int columns = Math.min(6, ordered.size());
         PdfPTable showcase = new PdfPTable(columns);
-        showcase.setWidthPercentage(100);
+        float cardWidth = (document.right() - document.left()) / columns;
+        if (groupRenderer != null) {
+            showcase.setTotalWidth(document.right() - document.left());
+            showcase.setLockedWidth(true);
+            showcase.setSplitRows(false);
+        } else {
+            showcase.setWidthPercentage(100);
+        }
         showcase.setSpacingAfter(PdfStyleUtil.MEDIUM_SPACING);
         showcase.setKeepTogether(ordered.size() <= 6);
         showcase.addCell(PdfStyleUtil.createPremiumSectionHeader(
@@ -981,6 +1036,11 @@ public class MatchSchedulePdfServiceImpl
         showcase.setHeaderRows(2);
         showcase.setSplitLate(true);
         for (ShowcaseTeam team : ordered) {
+            if (groupRenderer != null) {
+                showcase.addCell(groupRenderer.createTeamCard(team.name(),
+                        team.shortName(), team.logoUrl(), cardWidth, imageCache));
+                continue;
+            }
             PdfPCell cell = PdfStyleUtil.createBrandingCell();
             cell.setBackgroundColor(PdfStyleUtil.SECONDARY_NAVY);
             cell.setPadding(3);
@@ -1018,10 +1078,107 @@ public class MatchSchedulePdfServiceImpl
         document.add(showcase);
     }
 
+    // ==========================================
+    // 11A. GROUP-WISE PARTICIPATING TEAMS
+    // ==========================================
+    private void addGroupedParticipatingTeams(Document document,
+            List<MatchScheduleFixtureResponse> fixtures,
+            Map<UUID, ShowcaseTeam> teams, Map<String, Image> imageCache,
+            GroupSchedulePdfRenderer renderer) throws Exception {
+        Map<UUID, String> groupNames = new HashMap<>();
+        Map<UUID, UUID> membership = new HashMap<>();
+        for (MatchScheduleFixtureResponse fixture : fixtures) {
+            if (!"LEAGUE".equalsIgnoreCase(fixture.getMatchStage())
+                    || fixture.getTournamentGroupId() == null) {
+                continue;
+            }
+            UUID groupId = fixture.getTournamentGroupId();
+            String name = fixture.getTournamentGroupName();
+            groupNames.putIfAbsent(groupId, hasText(name) ? name.trim() : "Unnamed group");
+            registerShowcaseMembership(membership, fixture.getHomeTournamentTeamId(), groupId);
+            registerShowcaseMembership(membership, fixture.getAwayTournamentTeamId(), groupId);
+        }
+        List<UUID> groupIds = new ArrayList<>(groupNames.keySet());
+        groupIds.sort(Comparator.comparing((UUID id) -> groupNames.get(id),
+                String.CASE_INSENSITIVE_ORDER).thenComparing(UUID::toString));
+        PdfPTable heading = new PdfPTable(1);
+        heading.setWidthPercentage(100);
+        heading.setKeepTogether(true);
+        heading.addCell(PdfStyleUtil.createPremiumSectionHeader("PARTICIPATING TEAMS", 1));
+        PdfPCell subtitle = PdfStyleUtil.createBrandingCell();
+        subtitle.setPadding(3);
+        subtitle.addElement(PdfStyleUtil.centeredParagraph(
+                groupIds.size() + " GROUPS - " + teams.size() + " TEAMS - ONE CHAMPION",
+                PdfStyleUtil.boldFont(10, PdfStyleUtil.LIGHT_GOLD)));
+        heading.addCell(subtitle);
+        document.add(heading);
+        for (UUID groupId : groupIds) {
+            List<ShowcaseTeam> members = teams.entrySet().stream()
+                    .filter(entry -> groupId.equals(membership.get(entry.getKey())))
+                    .map(Map.Entry::getValue).toList();
+            addShowcaseGroup(document, groupNames.get(groupId), members, imageCache, renderer);
+        }
+        List<ShowcaseTeam> unknown = teams.entrySet().stream()
+                .filter(entry -> !membership.containsKey(entry.getKey()))
+                .map(Map.Entry::getValue).toList();
+        if (!unknown.isEmpty()) {
+            addShowcaseGroup(document, "GROUP NOT AVAILABLE", unknown, imageCache, renderer);
+        }
+        PdfPTable closing = new PdfPTable(1);
+        closing.setWidthPercentage(100);
+        closing.setSpacingAfter(PdfStyleUtil.MEDIUM_SPACING);
+        PdfPCell cell = PdfStyleUtil.createBrandingCell();
+        cell.setPadding(3);
+        cell.addElement(PdfStyleUtil.centeredParagraph("THE BATTLE FOR GLORY",
+                PdfStyleUtil.boldFont(9, PdfStyleUtil.LIGHT_GOLD)));
+        closing.addCell(cell);
+        document.add(closing);
+    }
+
+    private void registerShowcaseMembership(Map<UUID, UUID> membership, UUID teamId, UUID groupId) {
+        if (teamId == null) return;
+        UUID previous = membership.putIfAbsent(teamId, groupId);
+        if (previous != null && !previous.equals(groupId)) {
+            throw new IllegalStateException("Conflicting fixture group membership for team " + teamId);
+        }
+    }
+
+    private void addShowcaseGroup(Document document, String groupName,
+            List<ShowcaseTeam> members, Map<String, Image> imageCache,
+            GroupSchedulePdfRenderer renderer) throws Exception {
+        if (members.isEmpty()) return;
+        List<ShowcaseTeam> ordered = new ArrayList<>(members);
+        ordered.sort(Comparator.comparing(ShowcaseTeam::name, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(ShowcaseTeam::shortName));
+        int columns = Math.min(4, ordered.size());
+        float width = document.right() - document.left();
+        PdfPTable table = new PdfPTable(columns);
+        table.setTotalWidth(width);
+        table.setLockedWidth(true);
+        table.setSplitRows(false);
+        table.setSplitLate(true);
+        table.setKeepTogether(ordered.size() <= columns);
+        table.setSpacingAfter(PdfStyleUtil.SMALL_SPACING);
+        table.addCell(renderer.createGroupShowcaseHeader(groupName, ordered.size(), columns, width));
+        table.setHeaderRows(1);
+        for (ShowcaseTeam team : ordered) {
+            table.addCell(renderer.createTeamCard(team.name(), team.shortName(),
+                    team.logoUrl(), width / columns, imageCache));
+        }
+        int remaining = (columns - ordered.size() % columns) % columns;
+        if (remaining > 0) {
+            PdfPCell filler = PdfStyleUtil.createBrandingCell();
+            filler.setColspan(remaining);
+            table.addCell(filler);
+        }
+        document.add(table);
+    }
+
     // Qualification sources are taken from generated fixtures, never inferred
     // from fixed match numbers or a hardcoded playoff format.
     private void addPlayoffRoadmap(Document document,
-            List<MatchScheduleFixtureResponse> fixtures) throws Exception {
+            List<MatchScheduleFixtureResponse> fixtures,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
         List<MatchScheduleFixtureResponse> playoffs = fixtures.stream()
                 .filter(f -> isPlayoffStage(f.getMatchStage()))
                 .sorted(Comparator.comparing(MatchScheduleFixtureResponse::getMatchNumber,
@@ -1044,20 +1201,45 @@ public class MatchSchedulePdfServiceImpl
             boolean finalMatch = "FINAL".equalsIgnoreCase(safeText(fixture.getMatchStage()));
             // Pair consecutive non-final cards; expand an unpaired card
             // to the full row instead of inserting a decorative empty cell.
+            if (groupRenderer != null && (i == 0 || !knockoutStageKey(fixture)
+                    .equals(knockoutStageKey(playoffs.get(i - 1))))) {
+                PdfPCell stageHeader = createKnockoutStageHeader(
+                        knockoutStageTitle(fixture), 2, fixture);
+                if (i > 0) {
+                    document.add(roadmap);
+                    roadmap = new PdfPTable(2);
+                    roadmap.setWidthPercentage(100);
+                    roadmap.setSpacingAfter(2f);
+                    roadmap.setSplitLate(true);
+                }
+                roadmap.setSpacingAfter(2f);
+                roadmap.setSplitRows(false);
+                roadmap.setHeaderRows(i == 0 ? 2 : 1);
+                int stageEnd = i + 1;
+                while (stageEnd < playoffs.size() && knockoutStageKey(fixture)
+                        .equals(knockoutStageKey(playoffs.get(stageEnd)))) {
+                    stageEnd++;
+                }
+                roadmap.setKeepTogether(stageEnd - i <= 2);
+                roadmap.addCell(stageHeader);
+            }
             boolean nextIsNonFinal = i + 1 < playoffs.size()
                     && !"FINAL".equalsIgnoreCase(
-                            safeText(playoffs.get(i + 1).getMatchStage()));
+                            safeText(playoffs.get(i + 1).getMatchStage()))
+                    && (groupRenderer == null || knockoutStageKey(fixture)
+                            .equals(knockoutStageKey(playoffs.get(i + 1))));
             boolean fullWidth = finalMatch || (pending == 0 && !nextIsNonFinal);
             PdfPCell cell = PdfStyleUtil.createBrandingCell();
             cell.setColspan(fullWidth ? 2 : 1);
             cell.setBackgroundColor(finalMatch ? PdfStyleUtil.LIGHT_GOLD
                     : PdfStyleUtil.SECONDARY_NAVY);
-            cell.setPadding(7);
+            cell.setPadding(groupRenderer == null ? 7f : 4f);
             Color titleColor = finalMatch ? PdfStyleUtil.PRIMARY_NAVY : PdfStyleUtil.LIGHT_GOLD;
             Color bodyColor = finalMatch ? PdfStyleUtil.PRIMARY_NAVY : PdfStyleUtil.WHITE;
             cell.addElement(PdfStyleUtil.centeredParagraph(
-                    "MATCH " + safeText(fixture.getMatchNumber()) + " - "
-                            + formatLabel(fixture.getMatchStage()),
+                    "MATCH " + safeText(fixture.getMatchNumber())
+                            + (groupRenderer == null ? " - " + formatLabel(fixture.getMatchStage())
+                                    : finalMatch ? " - GRAND FINAL" : ""),
                     PdfStyleUtil.boldFont(11, titleColor)));
             addRoadmapParticipant(cell, fixture.getHomeTeamName(),
                     fixture.getHomeTeamShortName(), fixture.getHomeTeamSource(), bodyColor);
@@ -1074,6 +1256,31 @@ public class MatchSchedulePdfServiceImpl
             pending = fullWidth ? 0 : (pending + 1) % 2;
         }
         document.add(roadmap);
+    }
+
+    // ==========================================
+    // 11B. GROUP KNOCKOUT STAGE PRESENTATION
+    // ==========================================
+    private String knockoutStageKey(MatchScheduleFixtureResponse fixture) {
+        return MatchStage.fromValue(fixture.getMatchStage()).name();
+    }
+
+    private String knockoutStageTitle(MatchScheduleFixtureResponse fixture) {
+        return knockoutStageKey(fixture).replace('_', ' ');
+    }
+
+    private PdfPCell createKnockoutStageHeader(String title, int columns,
+            MatchScheduleFixtureResponse fixture) {
+        boolean semifinal = knockoutStageKey(fixture).startsWith("SEMIFINAL");
+        PdfPCell cell = PdfStyleUtil.createBaseCell(semifinal
+                ? PdfStyleUtil.SECONDARY_NAVY : PdfStyleUtil.LIGHT_GOLD);
+        cell.setColspan(columns);
+        cell.setPadding(3f);
+        cell.setBorderColor(PdfStyleUtil.PREMIUM_GOLD);
+        cell.addElement(PdfStyleUtil.centeredParagraph(title,
+                PdfStyleUtil.boldFont(11f, semifinal
+                        ? PdfStyleUtil.GOLD_HIGHLIGHT : PdfStyleUtil.PRIMARY_NAVY)));
+        return cell;
     }
 
     private void addRoadmapParticipant(PdfPCell cell, String name,
@@ -1102,6 +1309,12 @@ public class MatchSchedulePdfServiceImpl
                 : displayName.substring(0, Math.min(3, displayName.length()))
                         .toUpperCase(Locale.ENGLISH);
         teams.putIfAbsent(id, new ShowcaseTeam(displayName, abbreviation, logoUrl));
+    }
+
+    private void addSpanningInformation(PdfPTable table, String label, String value, int columns) {
+        PdfPCell cell = createInformationCell(label, value);
+        cell.setColspan(columns);
+        table.addCell(cell);
     }
 
     private void addInformationRow(PdfPTable table, String leftLabel,
@@ -1219,7 +1432,8 @@ public class MatchSchedulePdfServiceImpl
             Document document,
             List<MatchScheduleFixtureResponse> allFixtures,
             List<MatchScheduleFixtureResponse> fixtures,
-            Map<String, Image> imageCache, UUID tournamentTeamId) throws Exception {
+            Map<String, Image> imageCache, UUID tournamentTeamId,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
 
         // Day and section headers identify non-empty fixture tables.
         if (fixtures.isEmpty()) {
@@ -1252,17 +1466,18 @@ public class MatchSchedulePdfServiceImpl
             int dayNumber = scheduleDates.indexOf(entry.getKey()) + 1;
             addDailyFixtureTable(document,
                     "DAY " + dayNumber + " - " + entry.getKey().format(dayFormatter),
-                    entry.getValue(), imageCache, tournamentTeamId);
+                    entry.getValue(), imageCache, tournamentTeamId, groupRenderer);
         }
         if (!undated.isEmpty()) {
-            addDailyFixtureTable(document, "DATE TO BE CONFIRMED", undated, imageCache, tournamentTeamId);
+            addDailyFixtureTable(document, "DATE TO BE CONFIRMED", undated, imageCache, tournamentTeamId, groupRenderer);
         }
     }
 
     private void addDailyFixtureTable(
             Document document, String dayTitle,
             List<MatchScheduleFixtureResponse> fixtures,
-            Map<String, Image> imageCache, UUID tournamentTeamId) throws Exception {
+            Map<String, Image> imageCache, UUID tournamentTeamId,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
 
         long league = fixtures.stream().filter(f ->
                 "LEAGUE".equalsIgnoreCase(f.getMatchStage())).count();
@@ -1293,17 +1508,40 @@ public class MatchSchedulePdfServiceImpl
         boolean firstSection = true;
         if (!leagueFixtures.isEmpty()) {
             addFixtureSection(document, dayTitle, summary, "LEAGUE FIXTURES",
-                    leagueFixtures, imageCache, firstSection, tournamentTeamId);
+                    leagueFixtures, imageCache, firstSection, tournamentTeamId, groupRenderer);
             firstSection = false;
         }
         if (!playoffFixtures.isEmpty()) {
-            addFixtureSection(document, dayTitle, summary, "PLAYOFF FIXTURES",
-                    playoffFixtures, imageCache, firstSection, tournamentTeamId);
+            if (groupRenderer == null) {
+                addFixtureSection(document, dayTitle, summary, "PLAYOFF FIXTURES",
+                        playoffFixtures, imageCache, firstSection, tournamentTeamId, null);
+            } else {
+                List<MatchScheduleFixtureResponse> ordered = playoffFixtures.stream()
+                        .sorted(Comparator.comparing(MatchScheduleFixtureResponse::getStartTime,
+                                Comparator.nullsLast(Comparator.naturalOrder()))
+                                .thenComparing(MatchScheduleFixtureResponse::getMatchNumber,
+                                        Comparator.nullsLast(Comparator.naturalOrder())))
+                        .toList();
+                int start = 0;
+                while (start < ordered.size()) {
+                    int end = start + 1;
+                    while (end < ordered.size() && knockoutStageKey(ordered.get(start))
+                            .equals(knockoutStageKey(ordered.get(end)))) {
+                        end++;
+                    }
+                    addFixtureSection(document, dayTitle, summary,
+                            knockoutStageTitle(ordered.get(start)) + " FIXTURES",
+                            ordered.subList(start, end), imageCache, firstSection,
+                            tournamentTeamId, groupRenderer);
+                    firstSection = false;
+                    start = end;
+                }
+            }
             firstSection = false;
         }
         if (!otherFixtures.isEmpty()) {
             addFixtureSection(document, dayTitle, summary, "OTHER FIXTURES",
-                    otherFixtures, imageCache, firstSection, tournamentTeamId);
+                    otherFixtures, imageCache, firstSection, tournamentTeamId, groupRenderer);
             firstSection = false;
         }
         for (MatchScheduleFixtureResponse fixture : finalFixtures.stream()
@@ -1313,10 +1551,10 @@ public class MatchSchedulePdfServiceImpl
                                 Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList()) {
             if (tournamentTeamId == null) {
-                addGrandFinalCard(document, dayTitle, summary, fixture, imageCache, firstSection);
+                addGrandFinalCard(document, dayTitle, summary, fixture, imageCache, firstSection, groupRenderer);
             } else {
                 addFixtureSection(document, dayTitle, summary, "GRAND FINAL",
-                        List.of(fixture), imageCache, firstSection, tournamentTeamId);
+                        List.of(fixture), imageCache, firstSection, tournamentTeamId, groupRenderer);
             }
             firstSection = false;
         }
@@ -1326,13 +1564,19 @@ public class MatchSchedulePdfServiceImpl
     private void addGrandFinalCard(
             Document document, String dayTitle, String summary,
             MatchScheduleFixtureResponse fixture,
-            Map<String, Image> imageCache, boolean firstSection) throws Exception {
+            Map<String, Image> imageCache, boolean firstSection,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
         PdfPTable card = new PdfPTable(3);
         card.setWidthPercentage(100);
         card.setWidths(new float[]{ 4f, 1f, 4f });
+        if (groupRenderer != null) {
+            card.setTotalWidth(document.right() - document.left());
+            card.setLockedWidth(true);
+            card.setSplitRows(false);
+        }
         card.setKeepTogether(true);
-        card.setSpacingBefore(5);
-        card.setSpacingAfter(15);
+        card.setSpacingBefore(groupRenderer == null ? 5f : 3f);
+        card.setSpacingAfter(groupRenderer == null ? 15f : 8f);
 
         PdfPCell heading = PdfStyleUtil.createBrandingCell();
         heading.setColspan(3);
@@ -1350,26 +1594,36 @@ public class MatchSchedulePdfServiceImpl
                 PdfStyleUtil.regularFont(11, PdfStyleUtil.WHITE)));
         heading.addElement(PdfStyleUtil.centeredParagraph("GRAND FINAL",
                 PdfStyleUtil.boldFont(24, PdfStyleUtil.GOLD_HIGHLIGHT)));
-        heading.setPadding(10);
+        heading.setPadding(groupRenderer == null ? 10f : 6f);
         card.addCell(heading);
         card.addCell(PdfStyleUtil.createGoldAccentCell(3));
 
-        card.addCell(createGrandFinalTeamCell(fixture.getHomeTeamName(),
+        card.addCell(groupRenderer == null ? createGrandFinalTeamCell(fixture.getHomeTeamName(),
                 fixture.getHomeTeamShortName(), fixture.getHomeTeamLogoUrl(),
-                fixture.getHomeTeamSource(), imageCache));
+                fixture.getHomeTeamSource(), imageCache)
+                : groupRenderer.createFixtureTeamCell(
+                        resolveTeamDisplayName(fixture.getHomeTeamName(), fixture.getHomeTeamShortName(), fixture.getHomeTeamSource()),
+                        fixture.getHomeTeamShortName(), fixture.getHomeTeamLogoUrl(),
+                        card.getAbsoluteWidths()[0], imageCache,
+                        PdfStyleUtil.SECONDARY_NAVY, PdfStyleUtil.WHITE, 60f));
         PdfPCell versus = PdfStyleUtil.createBaseCell(PdfStyleUtil.LIGHT_GOLD);
         versus.setBorderColor(PdfStyleUtil.PREMIUM_GOLD);
         versus.setPadding(4);
         versus.addElement(PdfStyleUtil.centeredParagraph("VS",
                 PdfStyleUtil.boldFont(18, PdfStyleUtil.DARK_GOLD_TEXT)));
         card.addCell(versus);
-        card.addCell(createGrandFinalTeamCell(fixture.getAwayTeamName(),
+        card.addCell(groupRenderer == null ? createGrandFinalTeamCell(fixture.getAwayTeamName(),
                 fixture.getAwayTeamShortName(), fixture.getAwayTeamLogoUrl(),
-                fixture.getAwayTeamSource(), imageCache));
+                fixture.getAwayTeamSource(), imageCache)
+                : groupRenderer.createFixtureTeamCell(
+                        resolveTeamDisplayName(fixture.getAwayTeamName(), fixture.getAwayTeamShortName(), fixture.getAwayTeamSource()),
+                        fixture.getAwayTeamShortName(), fixture.getAwayTeamLogoUrl(),
+                        card.getAbsoluteWidths()[2], imageCache,
+                        PdfStyleUtil.SECONDARY_NAVY, PdfStyleUtil.WHITE, 60f));
 
         PdfPCell details = PdfStyleUtil.createBrandingCell();
         details.setColspan(3);
-        details.setPadding(8);
+        details.setPadding(groupRenderer == null ? 8f : 5f);
         details.addElement(PdfStyleUtil.centeredParagraph(formatDate(fixture.getMatchDate()),
                 PdfStyleUtil.boldFont(12, PdfStyleUtil.WHITE)));
         details.addElement(PdfStyleUtil.centeredParagraph(
@@ -1408,7 +1662,8 @@ public class MatchSchedulePdfServiceImpl
     private void addFixtureSection(
             Document document, String dayTitle, String summary,
             String sectionTitle, List<MatchScheduleFixtureResponse> fixtures,
-            Map<String, Image> imageCache, boolean firstSection, UUID tournamentTeamId) throws Exception {
+            Map<String, Image> imageCache, boolean firstSection, UUID tournamentTeamId,
+            GroupSchedulePdfRenderer groupRenderer) throws Exception {
 
         if (fixtures.isEmpty()) {
             return;
@@ -1421,19 +1676,27 @@ public class MatchSchedulePdfServiceImpl
                                 Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
         // League tables already identify the stage in their section heading.
-        boolean showStage = !"LEAGUE FIXTURES".equals(sectionTitle);
+        boolean leagueSection = "LEAGUE FIXTURES".equals(sectionTitle);
+        boolean knockoutSection = groupRenderer != null && fixtures.stream()
+                .allMatch(f -> isPlayoffStage(f.getMatchStage()));
+        boolean showStage = !leagueSection && !knockoutSection;
         boolean teamView = tournamentTeamId != null;
-        int columnCount = (showStage ? 7 : 6) - (teamView ? 2 : 0);
+        boolean showGroup = groupRenderer != null && leagueSection;
+        int columnCount = (showStage ? 7 : 6) - (teamView ? 2 : 0)
+                + (showGroup ? 1 : 0);
         PdfPTable table = new PdfPTable(columnCount);
         table.setWidthPercentage(100);
-        table.setWidths(teamView
+        table.setWidths(showGroup
+                ? (teamView ? new float[]{1f, 1.4f, 4.2f, 2.2f, 1f}
+                            : new float[]{0.85f, 1.1f, 2.25f, 0.65f, 2.25f, 1.65f, 1.05f})
+                : teamView
                 ? (showStage ? new float[]{1f, 1.6f, 4f, 2.2f, 1f}
                              : new float[]{1f, 4.8f, 2.2f, 1f})
                 : showStage
                 ? new float[] {0.85f, 1.45f, 2.1f, 0.65f, 2.1f, 1.55f, 1.05f}
                 : new float[] {0.85f, 2.65f, 0.65f, 2.65f, 1.65f, 1.05f});
-        table.setSpacingBefore(3);
-        table.setSpacingAfter(8);
+        table.setSpacingBefore(knockoutSection ? 2f : 3f);
+        table.setSpacingAfter(knockoutSection ? 4f : 8f);
         // Full daily summary appears only in the first non-empty section.
         // Later sections retain compact date context even across page breaks.
         if (firstSection) {
@@ -1446,7 +1709,10 @@ public class MatchSchedulePdfServiceImpl
                     PdfStyleUtil.regularFont(9, PdfStyleUtil.WHITE)));
             table.addCell(dayCell);
         }
-        PdfPCell sectionCell = PdfStyleUtil.createBaseCell(PdfStyleUtil.LIGHT_GOLD);
+        boolean semifinal = knockoutSection && knockoutStageKey(fixtures.getFirst()).startsWith("SEMIFINAL");
+        Color sectionBackground = semifinal ? PdfStyleUtil.SECONDARY_NAVY : PdfStyleUtil.LIGHT_GOLD;
+        Color sectionForeground = semifinal ? PdfStyleUtil.GOLD_HIGHLIGHT : PdfStyleUtil.PRIMARY_NAVY;
+        PdfPCell sectionCell = PdfStyleUtil.createBaseCell(sectionBackground);
         sectionCell.setColspan(columnCount);
         sectionCell.setPadding(4);
         sectionCell.setBorderColor(PdfStyleUtil.PREMIUM_GOLD);
@@ -1454,20 +1720,26 @@ public class MatchSchedulePdfServiceImpl
         sectionCell.addElement(PdfStyleUtil.centeredParagraph(
                 sectionTitle + " - " + fixtures.size()
                         + (fixtures.size() == 1 ? " MATCH" : " MATCHES"),
-                PdfStyleUtil.boldFont(11, PdfStyleUtil.PRIMARY_NAVY)));
+                PdfStyleUtil.boldFont(11, sectionForeground)));
         if (!firstSection) {
             sectionCell.addElement(PdfStyleUtil.centeredParagraph(dayTitle,
-                    PdfStyleUtil.regularFont(9, PdfStyleUtil.DARK_GOLD_TEXT)));
+                    PdfStyleUtil.regularFont(9, semifinal ? PdfStyleUtil.WHITE : PdfStyleUtil.DARK_GOLD_TEXT)));
         }
         table.addCell(sectionCell);
         // Repeat the appropriate section context and column headings.
         table.setHeaderRows(firstSection ? 3 : 2);
-        table.setSplitRows(true);
+        table.setSplitRows(groupRenderer == null);
+        if (groupRenderer != null) {
+            table.setTotalWidth(document.right() - document.left());
+            table.setLockedWidth(true);
+        }
         table.setSplitLate(true);
         // Table headers
         addTableHeader(table, "Match");
         if (showStage) {
             addTableHeader(table, "Stage");
+        } else if (showGroup) {
+            addTableHeader(table, "Group");
         }
         if (teamView) {
             addTableHeader(table, "Opponent");
@@ -1482,14 +1754,14 @@ public class MatchSchedulePdfServiceImpl
         for (int rowIndex = 0; rowIndex < sortedFixtures.size(); rowIndex++) {
             MatchScheduleFixtureResponse fixture = sortedFixtures.get(rowIndex);
             if (teamView) {
-                addOpponentFixtureRow(table, fixture, imageCache, rowIndex, showStage, tournamentTeamId);
+                addOpponentFixtureRow(table, fixture, imageCache, rowIndex, showStage, showGroup, tournamentTeamId, groupRenderer);
             } else {
             addFixtureRow(
                     table,
                     fixture,
                     imageCache,
                     rowIndex,
-                    showStage
+                    showStage, showGroup, groupRenderer
             );
             }
         }
@@ -1511,7 +1783,8 @@ public class MatchSchedulePdfServiceImpl
             PdfPTable table,
             MatchScheduleFixtureResponse fixture,
             Map<String, Image> imageCache,
-            int rowIndex, boolean showStage) {
+            int rowIndex, boolean showStage, boolean showGroup,
+            GroupSchedulePdfRenderer groupRenderer) {
 
         Color background = PdfStyleUtil.premiumAlternateRowColor(rowIndex);
         Color border = PdfStyleUtil.CHAMPAGNE_BORDER;
@@ -1523,14 +1796,28 @@ public class MatchSchedulePdfServiceImpl
         if (showStage) {
             addStyledFixtureCell(table, createTextCell(formatLabel(fixture.getMatchStage()),
                     true, stageColor), background, border);
+        } else if (showGroup) {
+            addStyledFixtureCell(table, groupRenderer.createFixtureGroupCell(
+                    fixture.getTournamentGroupName(), table.getAbsoluteWidths()[1],
+                    background), background, border);
         }
-        addStyledFixtureCell(table, createTeamCell(fixture.getHomeTeamName(),
+        addStyledFixtureCell(table, (groupRenderer == null ? createTeamCell(fixture.getHomeTeamName(),
                 fixture.getHomeTeamShortName(), fixture.getHomeTeamLogoUrl(),
-                fixture.getHomeTeamSource(), imageCache), background, border);
+                fixture.getHomeTeamSource(), imageCache)
+                : groupRenderer.createFixtureTeamCell(
+                        resolveTeamDisplayName(fixture.getHomeTeamName(), fixture.getHomeTeamShortName(), fixture.getHomeTeamSource()),
+                        fixture.getHomeTeamShortName(), fixture.getHomeTeamLogoUrl(),
+                        table.getAbsoluteWidths()[(showStage || showGroup) ? 2 : 1],
+                        imageCache, background, SUMMARY_NAVY, 32f)), background, border);
         table.addCell(PdfStyleUtil.createPremiumVersusCell());
-        addStyledFixtureCell(table, createTeamCell(fixture.getAwayTeamName(),
+        addStyledFixtureCell(table, (groupRenderer == null ? createTeamCell(fixture.getAwayTeamName(),
                 fixture.getAwayTeamShortName(), fixture.getAwayTeamLogoUrl(),
-                fixture.getAwayTeamSource(), imageCache), background, border);
+                fixture.getAwayTeamSource(), imageCache)
+                : groupRenderer.createFixtureTeamCell(
+                        resolveTeamDisplayName(fixture.getAwayTeamName(), fixture.getAwayTeamShortName(), fixture.getAwayTeamSource()),
+                        fixture.getAwayTeamShortName(), fixture.getAwayTeamLogoUrl(),
+                        table.getAbsoluteWidths()[(showStage || showGroup) ? 4 : 3],
+                        imageCache, background, SUMMARY_NAVY, 32f)), background, border);
         String dateTime = formatTime(fixture.getStartTime()) + "\nto\n"
                 + formatTime(fixture.getEndTime());
         table.addCell(PdfStyleUtil.createPremiumFixtureCell(dateTime, true, rowIndex));
@@ -1540,7 +1827,8 @@ public class MatchSchedulePdfServiceImpl
 
     private void addOpponentFixtureRow(PdfPTable table,
             MatchScheduleFixtureResponse fixture, Map<String, Image> imageCache,
-            int rowIndex, boolean showStage, UUID tournamentTeamId) {
+            int rowIndex, boolean showStage, boolean showGroup, UUID tournamentTeamId,
+            GroupSchedulePdfRenderer groupRenderer) {
         boolean home = tournamentTeamId.equals(fixture.getHomeTournamentTeamId());
         String name = home ? fixture.getAwayTeamName() : fixture.getHomeTeamName();
         String shortName = home ? fixture.getAwayTeamShortName() : fixture.getHomeTeamShortName();
@@ -1552,6 +1840,20 @@ public class MatchSchedulePdfServiceImpl
         if (showStage) {
             addStyledFixtureCell(table, createTextCell(formatLabel(fixture.getMatchStage()),
                     true, PdfStyleUtil.DARK_GOLD_TEXT), background, border);
+        } else if (showGroup) {
+            addStyledFixtureCell(table, groupRenderer.createFixtureGroupCell(
+                    fixture.getTournamentGroupName(), table.getAbsoluteWidths()[1],
+                    background), background, border);
+        }
+        if (groupRenderer != null) {
+            addStyledFixtureCell(table, groupRenderer.createFixtureTeamCell(
+                    resolveTeamDisplayName(name, shortName, source), shortName, logoUrl,
+                    table.getAbsoluteWidths()[(showStage || showGroup) ? 2 : 1], imageCache,
+                    background, SUMMARY_NAVY, 26f), background, border);
+            table.addCell(PdfStyleUtil.createPremiumFixtureCell(
+                    formatTime(fixture.getStartTime()) + " - " + formatTime(fixture.getEndTime()), true, rowIndex));
+            table.addCell(PdfStyleUtil.createPremiumFixtureCell(safeText(fixture.getGroundNumber()), true, rowIndex));
+            return;
         }
         PdfPTable opponent = new PdfPTable(new float[]{1f, 4f});
         opponent.setWidthPercentage(100);
@@ -1711,6 +2013,17 @@ public class MatchSchedulePdfServiceImpl
         String source = teamSource.trim();
         String normalized = source.toUpperCase(Locale.ROOT)
                 .replaceAll("[\\s_-]+", "_");
+        // Group qualification sources may already contain the Group prefix.
+        java.util.regex.Matcher groupRank = java.util.regex.Pattern.compile(
+                "(?i)^GROUP[\\s_]+(.+?)[\\s_]+RANK[\\s_]+([0-9]+)$"
+        ).matcher(source);
+        if (groupRank.matches()) {
+            String groupName = groupRank.group(1).replace('_', ' ').trim();
+            groupName = groupName.replaceFirst("(?i)^(?:GROUP\\s+)+", "");
+            if (!groupName.isBlank()) {
+                return "Group " + groupName + " - Rank " + groupRank.group(2);
+            }
+        }
         if (normalized.matches("(?:LEAGUE_)?RANK_[0-9]+")) {
             return "League Rank " + normalized.substring(normalized.lastIndexOf('_') + 1);
         }
@@ -1731,19 +2044,12 @@ public class MatchSchedulePdfServiceImpl
         if (!hasText(matchStage)) {
             return false;
         }
-        return switch (
-                matchStage.trim()
-                        .toUpperCase(Locale.ROOT)
-        ) {
-            case "SEMIFINAL",
-                 "SEMIFINAL_1",
-                 "SEMIFINAL_2",
-                 "QUALIFIER_1",
-                 "ELIMINATOR",
-                 "QUALIFIER_2",
-                 "FINAL" -> true;
-            default -> false;
-        };
+        try {
+            return MatchStage.fromValue(matchStage).isPlayoff();
+        } catch (IllegalArgumentException ex) {
+            // Preserve the existing OTHER classification for unknown stages.
+            return false;
+        }
     }
     // ==========================================
     // 23. FORMAT MATCH DATE
