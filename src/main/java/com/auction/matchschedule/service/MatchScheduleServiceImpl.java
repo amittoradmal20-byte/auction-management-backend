@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -16,6 +17,7 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.auction.matchschedule.dto.request.FixturePreferenceRequest;
 import com.auction.matchschedule.dto.request.MatchScheduleCreateRequest;
 import com.auction.matchschedule.dto.request.MatchScheduleGenerateRequest;
 import com.auction.matchschedule.dto.request.MatchScheduleKnockoutConfigRequest;
@@ -45,6 +47,7 @@ import com.auction.matchschedule.entity.MatchScheduleTeamDraw;
 import com.auction.matchschedule.enums.MatchFixtureStatus;
 import com.auction.matchschedule.enums.MatchScheduleStatus;
 import com.auction.matchschedule.enums.CompetitionFormat;
+import com.auction.matchschedule.enums.FixturePreferenceType;
 import com.auction.matchschedule.enums.KnockoutMappingStatus;
 import com.auction.matchschedule.service.support.MatchScheduleGroupLockingService;
 import com.auction.matchschedule.service.support.MatchScheduleGroupUnlockingService;
@@ -102,6 +105,7 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
         private final ScheduleSimulationEngine scheduleSimulationEngine;
         private final GroupMatchScheduleService groupMatchScheduleService;
+        private final MatchScheduleFixturePreferenceService fixturePreferenceService;
         private final GroupScheduleFixturePersistenceService groupFixturePersistenceService;
 
         // ==========================================
@@ -127,7 +131,8 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
                         MatchScheduleKnockoutConfigRepository knockoutConfigRepository,
                         MatchScheduleGroupUnlockingService groupUnlockingService,
                         GroupMatchScheduleService groupMatchScheduleService,
-                        GroupScheduleFixturePersistenceService groupFixturePersistenceService) {
+                        GroupScheduleFixturePersistenceService groupFixturePersistenceService,
+                        MatchScheduleFixturePreferenceService fixturePreferenceService) {
 
                 this.scheduleRepository = scheduleRepository;
                 this.fixtureRepository = fixtureRepository;
@@ -140,6 +145,7 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
                 this.scheduleSimulationEngine = scheduleSimulationEngine;
                 this.groupMatchScheduleService = groupMatchScheduleService;
+                this.fixturePreferenceService = fixturePreferenceService;
                 this.groupFixturePersistenceService = groupFixturePersistenceService;
                 this.configurationValidator = configurationValidator;
                 this.groupLockingService = groupLockingService;
@@ -346,6 +352,14 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
 
                 boolean groupBased = schedule.getCompetitionFormat() == CompetitionFormat.GROUP_BASED_LEAGUE;
 
+                List<FixturePreferenceRequest> preferences = request == null
+                                || request.getFixturePreferences() == null
+                                ? List.of() : request.getFixturePreferences();
+                if (!groupBased && !preferences.isEmpty()) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                "Fixture preferences are supported only for group-based scheduling.");
+                }
+
                 // Standard engine does not enforce positive stage-specific rest rules.
                 if (!groupBased && Boolean.TRUE.equals(schedule.getStageSpecificRestEnabled())
                         && ((schedule.getLeagueToKnockoutGapMinutes() != null
@@ -393,7 +407,9 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
                 // STEP 1G: GROUP-BASED GENERATION
                 // ==========================================
                 if (groupBased) {
-                        return generateGroupSchedule(schedule, seed, minimumGap, hasExistingData && regenerate);
+                        List<FixturePreferenceRequest> resolvedPreferences =
+                                resolveFixturePreferences(scheduleId, preferences);
+                        return generateGroupSchedule(schedule, seed, minimumGap, hasExistingData && regenerate, resolvedPreferences);
                 }
 
 
@@ -649,11 +665,12 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
         // 4A. GENERATE / REGENERATE GROUP SCHEDULE
         // ==========================================
         private MatchScheduleGenerationResponse generateGroupSchedule(
-                        MatchSchedule schedule, long seed, int minimumGap, boolean regenerated) {
+                        MatchSchedule schedule, long seed, int minimumGap, boolean regenerated,
+                        List<FixturePreferenceRequest> preferences) {
 
                 // The public generation method owns the transaction and tournament lock.
                 // Simulate before deleting any previous generated data.
-                var simulation = groupMatchScheduleService.simulate(schedule, seed, minimumGap);
+                var simulation = groupMatchScheduleService.simulate(schedule, seed, minimumGap, preferences);
 
                 if (regenerated) {
                         fixtureRepository.deleteByMatchScheduleId(schedule.getId());
@@ -1022,6 +1039,68 @@ public class MatchScheduleServiceImpl implements MatchScheduleService {
                 }
 
                 return dates.stream().sorted().map(LocalDate::toString).collect(Collectors.joining(","));
+        }
+
+
+        // ==========================================
+        // 15. RESOLVE SAVED AND REQUEST FIXTURE PREFERENCES
+        // ==========================================
+
+        private List<FixturePreferenceRequest> resolveFixturePreferences(
+                        UUID scheduleId, List<FixturePreferenceRequest> requested) {
+
+                List<FixturePreferenceRequest> saved =
+                                fixturePreferenceService.loadGenerationPreferences(scheduleId);
+                List<FixturePreferenceRequest> resolved = new ArrayList<>(saved);
+                List<FixturePreferenceRequest> seen = new ArrayList<>();
+
+                for (FixturePreferenceRequest candidate : requested) {
+                        if (candidate == null || candidate.getTeam1Id() == null
+                                        || candidate.getTeam2Id() == null) {
+                                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                                "Fixture preference requires both team IDs.");
+                        }
+                        if (seen.stream().anyMatch(previous -> samePreferencePair(previous, candidate))) {
+                                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                                "Duplicate fixture preference in generation request.");
+                        }
+                        seen.add(candidate);
+                        var existing = saved.stream()
+                                        .filter(value -> samePreferencePair(value, candidate))
+                                        .findFirst();
+                        if (existing.isEmpty()) {
+                                resolved.add(candidate);
+                        } else if (!samePreferenceDefinition(existing.get(), candidate)) {
+                                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                                "Generation preference conflicts with saved preference. "
+                                                + "Update the saved preference before generating fixtures.");
+                        }
+                }
+                return List.copyOf(resolved);
+        }
+
+        private boolean samePreferencePair(FixturePreferenceRequest first,
+                        FixturePreferenceRequest second) {
+                return (Objects.equals(first.getTeam1Id(), second.getTeam1Id())
+                                && Objects.equals(first.getTeam2Id(), second.getTeam2Id()))
+                        || (Objects.equals(first.getTeam1Id(), second.getTeam2Id())
+                                && Objects.equals(first.getTeam2Id(), second.getTeam1Id()));
+        }
+
+        private boolean samePreferenceDefinition(FixturePreferenceRequest first,
+                        FixturePreferenceRequest second) {
+                return first.getPreferenceType() == second.getPreferenceType()
+                        && Objects.equals(first.getMinimumPosition(), second.getMinimumPosition())
+                        && Objects.equals(effectiveMaximum(first), effectiveMaximum(second))
+                        && Objects.equals(first.getMandatory(), second.getMandatory());
+        }
+
+        private Integer effectiveMaximum(FixturePreferenceRequest preference) {
+                if (preference.getPreferenceType() == FixturePreferenceType.EXACT_MATCH_POSITION
+                                && preference.getMaximumPosition() == null) {
+                        return preference.getMinimumPosition();
+                }
+                return preference.getMaximumPosition();
         }
 
 }
