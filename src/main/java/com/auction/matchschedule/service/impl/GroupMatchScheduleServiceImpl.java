@@ -1,6 +1,9 @@
 package com.auction.matchschedule.service.impl;
 
 import java.util.Objects;
+import java.util.List;
+import com.auction.matchschedule.dto.request.FixturePreferenceRequest;
+
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +90,15 @@ public class GroupMatchScheduleServiceImpl
             MatchSchedule schedule,
             long randomSeed,
             int minimumGap) {
+        return simulate(schedule, randomSeed, minimumGap, List.of());
+    }
+
+    @Override
+    public GroupScheduleSimulationResult simulate(
+            MatchSchedule schedule,
+            long randomSeed,
+            int minimumGap,
+            List<FixturePreferenceRequest> preferences) {
 
         // ==========================================
         // STEP 1: VALIDATE MATCH SCHEDULE
@@ -135,7 +147,7 @@ public class GroupMatchScheduleServiceImpl
         // ==========================================
 
         GroupScheduleSimulationResult result =
-                simulationEngine.simulate(request);
+                simulationEngine.simulate(request, preferences);
 
         // ==========================================
         // STEP 4: VERIFY SIMULATION RESULT

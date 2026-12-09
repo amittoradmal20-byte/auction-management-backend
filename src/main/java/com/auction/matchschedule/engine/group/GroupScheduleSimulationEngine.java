@@ -1,6 +1,8 @@
 package com.auction.matchschedule.engine.group;
 
 import java.util.List;
+import com.auction.matchschedule.dto.request.FixturePreferenceRequest;
+import com.auction.matchschedule.engine.group.model.FixturePositionPreference;
 import java.util.Map;
 import java.util.Objects;
 
@@ -45,6 +47,10 @@ public class GroupScheduleSimulationEngine {
 
     private final GroupFairMatchOrderingEngine orderingEngine;
 
+    private final FixturePreferenceValidator fixturePreferenceValidator;
+
+    private final PreferredFixtureOrderingEngine preferredFixtureOrderingEngine;
+
     private final GroupLeagueFixtureAllocator leagueFixtureAllocator;
 
     private final DynamicKnockoutBracketGenerator knockoutBracketGenerator;
@@ -65,7 +71,9 @@ public class GroupScheduleSimulationEngine {
             GroupLeagueFixtureAllocator leagueFixtureAllocator,
             DynamicKnockoutBracketGenerator knockoutBracketGenerator,
             GroupKnockoutFixtureAllocator knockoutFixtureAllocator,
-            GroupScheduleSimulationValidator simulationValidator) {
+            GroupScheduleSimulationValidator simulationValidator,
+            FixturePreferenceValidator fixturePreferenceValidator,
+            PreferredFixtureOrderingEngine preferredFixtureOrderingEngine) {
 
         this.capacityCalculator =
                 Objects.requireNonNull(capacityCalculator);
@@ -90,6 +98,8 @@ public class GroupScheduleSimulationEngine {
 
         this.simulationValidator =
                 Objects.requireNonNull(simulationValidator);
+        this.fixturePreferenceValidator = Objects.requireNonNull(fixturePreferenceValidator);
+        this.preferredFixtureOrderingEngine = Objects.requireNonNull(preferredFixtureOrderingEngine);
     }
 
     // ==========================================
@@ -98,6 +108,12 @@ public class GroupScheduleSimulationEngine {
 
     public GroupScheduleSimulationResult simulate(
             GroupScheduleSimulationRequest request) {
+        return simulate(request, List.of());
+    }
+
+    public GroupScheduleSimulationResult simulate(
+            GroupScheduleSimulationRequest request,
+            List<FixturePreferenceRequest> fixturePreferences) {
 
         validateRequest(request);
 
@@ -143,11 +159,13 @@ public class GroupScheduleSimulationEngine {
         // STEP 4: APPLY FAIR MATCH ORDERING
         // ==========================================
 
-        List<GroupLeaguePairing> orderedPairings =
-                orderingEngine.arrange(
-                        pairingResult,
-                        config.getMinimumMatchesBetweenAppearances()
-                );
+        List<FixturePositionPreference> preferences = fixturePreferenceValidator.validate(
+                fixturePreferences, pairingResult.pairings());
+
+        List<GroupLeaguePairing> orderedPairings = preferences.isEmpty()
+                ? orderingEngine.arrange(pairingResult, config.getMinimumMatchesBetweenAppearances())
+                : preferredFixtureOrderingEngine.arrange(pairingResult.pairings(), preferences,
+                        pairingResult.randomSeed(), config.getMinimumMatchesBetweenAppearances());
 
         // ==========================================
         // STEP 5: ALLOCATE GROUP LEAGUE FIXTURES
@@ -211,12 +229,35 @@ public class GroupScheduleSimulationEngine {
         // ==========================================
 
         simulationValidator.validate(result);
+        validateMandatoryFixturePositions(preferences, leagueFixtures);
 
         // ==========================================
         // STEP 11: RETURN VALIDATED SIMULATION RESULT
         // ==========================================
 
         return result;
+    }
+
+    // ==========================================
+    // 3A. VALIDATE FINAL MANDATORY FIXTURE POSITIONS
+    // ==========================================
+
+    private void validateMandatoryFixturePositions(
+            List<FixturePositionPreference> preferences,
+            List<AllocatedGroupFixture> fixtures) {
+        for (FixturePositionPreference preference : preferences) {
+            if (!preference.mandatory()) {
+                continue;
+            }
+            var matching = fixtures.stream().filter(allocated -> preference.matches(
+                    allocated.fixture().homeTournamentTeamId(),
+                    allocated.fixture().awayTournamentTeamId())).toList();
+            if (matching.size() != 1 || !preference.allowsPosition(matching.getFirst().matchNumber())) {
+                throw new IllegalStateException("Mandatory fixture position not satisfied for teams "
+                        + preference.team1Id() + " and " + preference.team2Id()
+                        + ". Required range: " + preference.minimumPosition() + "–" + preference.maximumPosition());
+            }
+        }
     }
 
     // ==========================================

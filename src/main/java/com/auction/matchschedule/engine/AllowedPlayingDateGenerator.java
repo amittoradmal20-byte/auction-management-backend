@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.stereotype.Component;
@@ -164,7 +165,7 @@ public class AllowedPlayingDateGenerator {
             );
         }
 
-        if (selectedDates.contains(null)) {
+        if (selectedDates.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException(
                     "Selected dates cannot contain null."
             );
@@ -226,7 +227,9 @@ public class AllowedPlayingDateGenerator {
         }
 
         if (config.getExcludedDates() != null
-                && config.getExcludedDates().contains(null)) {
+                && config.getExcludedDates()
+                        .stream()
+                        .anyMatch(Objects::isNull)) {
 
             throw new IllegalArgumentException(
                     "Excluded dates cannot contain null."

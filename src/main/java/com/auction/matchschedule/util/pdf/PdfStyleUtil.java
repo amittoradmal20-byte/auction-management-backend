@@ -235,7 +235,7 @@ public final class PdfStyleUtil {
             Font font) {
         Paragraph paragraph = new Paragraph(
                 text == null ? "" : text,
-                font
+                resolveTextFont(text, font)
         );
         paragraph.setAlignment(
                 Element.ALIGN_CENTER
@@ -249,7 +249,7 @@ public final class PdfStyleUtil {
             String title) {
         Paragraph paragraph = new Paragraph(
                 title == null ? "" : title,
-                sectionTitleFont()
+                resolveTextFont(title, sectionTitleFont())
         );
         paragraph.setSpacingBefore(
                 LARGE_SPACING
@@ -305,7 +305,7 @@ public final class PdfStyleUtil {
         PdfPCell cell = new PdfPCell(
                 new Phrase(
                         text == null ? "" : text,
-                        tableHeaderFont()
+                        resolveTextFont(text, tableHeaderFont())
                 )
         );
         applyBaseCellStyle(
@@ -333,7 +333,7 @@ public final class PdfStyleUtil {
         PdfPCell cell = new PdfPCell(
                 new Phrase(
                         text == null ? "" : text,
-                        font
+                        resolveTextFont(text, font)
                 )
         );
         applyBaseCellStyle(
@@ -464,7 +464,7 @@ public final class PdfStyleUtil {
         cell.setBorderWidth(0.75f);
         cell.setBorderWidthBottom(2f);
         Paragraph heading = new Paragraph(title == null ? "" : title,
-                boldFont(12f, GOLD_HIGHLIGHT));
+                boldFont(title, 12f, GOLD_HIGHLIGHT));
         heading.setAlignment(Element.ALIGN_LEFT);
         cell.addElement(heading);
         return cell;
@@ -478,11 +478,11 @@ public final class PdfStyleUtil {
         cell.setBorderWidthLeft(2f);
         cell.setBorderColorLeft(PREMIUM_GOLD);
         Paragraph labelParagraph = new Paragraph(label == null ? "" : label,
-                regularFont(8f, DARK_GOLD_TEXT));
+                regularFont(label, 8f, DARK_GOLD_TEXT));
         labelParagraph.setAlignment(Element.ALIGN_LEFT);
         labelParagraph.setSpacingAfter(2f);
         Paragraph valueParagraph = new Paragraph(premiumDisplayValue(value),
-                boldFont(10f, PRIMARY_NAVY));
+                boldFont(value, 10f, PRIMARY_NAVY));
         valueParagraph.setAlignment(Element.ALIGN_LEFT);
         cell.addElement(labelParagraph);
         cell.addElement(valueParagraph);
@@ -562,5 +562,39 @@ public final class PdfStyleUtil {
 
     private static String premiumDisplayValue(String value) {
         return value == null || value.isBlank() ? "N/A" : value;
+    }
+    // ==========================================
+    // 42. TEXT-AWARE REGULAR AND BOLD FONTS
+    // ==========================================
+
+    public static Font regularFont(String text, float size, Color color) {
+        return PdfFontUtil.containsDevanagari(text)
+                ? PdfFontUtil.regularFont(size, color)
+                : regularFont(size, color);
+    }
+
+    public static Font boldFont(String text, float size, Color color) {
+        return PdfFontUtil.containsDevanagari(text)
+                ? PdfFontUtil.boldFont(size, color)
+                : boldFont(size, color);
+    }
+
+    // ==========================================
+    // 43. RESOLVE FONT FOR DYNAMIC TEXT
+    // ==========================================
+
+    public static Font resolveTextFont(String text, Font font) {
+        if (!PdfFontUtil.containsDevanagari(text)) {
+            return font;
+        }
+        boolean bold = font.isBold()
+                || (font.getBaseFont() != null
+                    && font.getBaseFont().getPostscriptFontName()
+                        .toLowerCase(java.util.Locale.ROOT).contains("bold"))
+                || FontFactory.HELVETICA_BOLD.equalsIgnoreCase(font.getFamilyname());
+        // Helvetica-Bold may be represented by a BaseFont with NORMAL style.
+        return bold
+                ? PdfFontUtil.boldFont(font.getSize(), font.getColor())
+                : PdfFontUtil.regularFont(font.getSize(), font.getColor());
     }
 }
