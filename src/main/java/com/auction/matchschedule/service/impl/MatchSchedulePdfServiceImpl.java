@@ -1621,18 +1621,29 @@ public class MatchSchedulePdfServiceImpl
                         card.getAbsoluteWidths()[2], imageCache,
                         PdfStyleUtil.SECONDARY_NAVY, PdfStyleUtil.WHITE, 60f));
 
-        PdfPCell details = PdfStyleUtil.createBrandingCell();
-        details.setColspan(3);
-        details.setPadding(groupRenderer == null ? 8f : 5f);
-        details.addElement(PdfStyleUtil.centeredParagraph(formatDate(fixture.getMatchDate()),
-                PdfStyleUtil.boldFont(12, PdfStyleUtil.WHITE)));
-        details.addElement(PdfStyleUtil.centeredParagraph(
-                formatTime(fixture.getStartTime()) + " - " + formatTime(fixture.getEndTime()),
-                PdfStyleUtil.regularFont(11, PdfStyleUtil.WHITE)));
-        details.addElement(PdfStyleUtil.centeredParagraph(
-                "GROUND " + safeText(fixture.getGroundNumber()),
-                PdfStyleUtil.boldFont(11, PdfStyleUtil.GOLD_HIGHLIGHT)));
-        card.addCell(details);
+        if (groupRenderer == null) {
+            PdfPCell details = PdfStyleUtil.createBrandingCell();
+            details.setColspan(3);
+            details.setPadding(groupRenderer == null ? 8f : 5f);
+            details.addElement(PdfStyleUtil.centeredParagraph(formatDate(fixture.getMatchDate()),
+                    PdfStyleUtil.boldFont(12, PdfStyleUtil.WHITE)));
+            details.addElement(PdfStyleUtil.centeredParagraph(
+                    formatTime(fixture.getStartTime()) + " - " + formatTime(fixture.getEndTime()),
+                    PdfStyleUtil.regularFont(11, PdfStyleUtil.WHITE)));
+            details.addElement(PdfStyleUtil.centeredParagraph(
+                    "GROUND " + safeText(fixture.getGroundNumber()),
+                    PdfStyleUtil.boldFont(11, PdfStyleUtil.GOLD_HIGHLIGHT)));
+            card.addCell(details);
+        } else {
+            for (String label : new String[]{"Date", "Time"}) {
+                card.addCell(PdfStyleUtil.createPremiumTableHeader(label));
+                PdfPCell blank = PdfStyleUtil.createBaseCell(PdfStyleUtil.PREMIUM_IVORY);
+                blank.setColspan(2);
+                blank.setMinimumHeight(24f);
+                blank.setBorderColor(PdfStyleUtil.CHAMPAGNE_BORDER);
+                card.addCell(blank);
+            }
+        }
         document.add(card);
     }
 
@@ -1686,7 +1697,7 @@ public class MatchSchedulePdfServiceImpl
                 + (showGroup ? 1 : 0);
         PdfPTable table = new PdfPTable(columnCount);
         table.setWidthPercentage(100);
-        table.setWidths(showGroup
+        float[] widths = showGroup
                 ? (teamView ? new float[]{1f, 1.4f, 4.2f, 2.2f, 1f}
                             : new float[]{0.85f, 1.1f, 2.25f, 0.65f, 2.25f, 1.65f, 1.05f})
                 : teamView
@@ -1694,7 +1705,13 @@ public class MatchSchedulePdfServiceImpl
                              : new float[]{1f, 4.8f, 2.2f, 1f})
                 : showStage
                 ? new float[] {0.85f, 1.45f, 2.1f, 0.65f, 2.1f, 1.55f, 1.05f}
-                : new float[] {0.85f, 2.65f, 0.65f, 2.65f, 1.65f, 1.05f});
+                : new float[] {0.85f, 2.65f, 0.65f, 2.65f, 1.65f, 1.05f};
+        if (groupRenderer != null) {
+            // Replace Time and Ground with writable Date and Time columns.
+            widths[widths.length - 2] = 1.45f;
+            widths[widths.length - 1] = 1.45f;
+        }
+        table.setWidths(widths);
         table.setSpacingBefore(knockoutSection ? 2f : 3f);
         table.setSpacingAfter(knockoutSection ? 4f : 8f);
         // Full daily summary appears only in the first non-empty section.
@@ -1748,8 +1765,13 @@ public class MatchSchedulePdfServiceImpl
             addTableHeader(table, "VS");
             addTableHeader(table, "Away Team");
         }
+        if (groupRenderer != null) {
+            addTableHeader(table, "Date");
+        }
         addTableHeader(table, "Time");
-        addTableHeader(table, "Ground");
+        if (groupRenderer == null) {
+            addTableHeader(table, "Ground");
+        }
         // Add fixture rows
         for (int rowIndex = 0; rowIndex < sortedFixtures.size(); rowIndex++) {
             MatchScheduleFixtureResponse fixture = sortedFixtures.get(rowIndex);
@@ -1818,6 +1840,11 @@ public class MatchSchedulePdfServiceImpl
                         fixture.getAwayTeamShortName(), fixture.getAwayTeamLogoUrl(),
                         table.getAbsoluteWidths()[(showStage || showGroup) ? 4 : 3],
                         imageCache, background, SUMMARY_NAVY, 32f)), background, border);
+        if (groupRenderer != null) {
+            addBlankCalendarCell(table, rowIndex);
+            addBlankCalendarCell(table, rowIndex);
+            return;
+        }
         String dateTime = formatTime(fixture.getStartTime()) + "\nto\n"
                 + formatTime(fixture.getEndTime());
         table.addCell(PdfStyleUtil.createPremiumFixtureCell(dateTime, true, rowIndex));
@@ -1850,9 +1877,8 @@ public class MatchSchedulePdfServiceImpl
                     resolveTeamDisplayName(name, shortName, source), shortName, logoUrl,
                     table.getAbsoluteWidths()[(showStage || showGroup) ? 2 : 1], imageCache,
                     background, SUMMARY_NAVY, 26f), background, border);
-            table.addCell(PdfStyleUtil.createPremiumFixtureCell(
-                    formatTime(fixture.getStartTime()) + " - " + formatTime(fixture.getEndTime()), true, rowIndex));
-            table.addCell(PdfStyleUtil.createPremiumFixtureCell(safeText(fixture.getGroundNumber()), true, rowIndex));
+            addBlankCalendarCell(table, rowIndex);
+            addBlankCalendarCell(table, rowIndex);
             return;
         }
         PdfPTable opponent = new PdfPTable(new float[]{1f, 4f});
@@ -1881,6 +1907,16 @@ public class MatchSchedulePdfServiceImpl
         table.addCell(PdfStyleUtil.createPremiumFixtureCell(
                 formatTime(fixture.getStartTime()) + " - " + formatTime(fixture.getEndTime()), true, rowIndex));
         table.addCell(PdfStyleUtil.createPremiumFixtureCell(safeText(fixture.getGroundNumber()), true, rowIndex));
+    }
+
+    // Blank printable calendar field, independent of persisted timing.
+    private void addBlankCalendarCell(PdfPTable table, int rowIndex) {
+        PdfPCell cell = PdfStyleUtil.createBaseCell(
+                PdfStyleUtil.premiumAlternateRowColor(rowIndex));
+        cell.setBorderColor(PdfStyleUtil.CHAMPAGNE_BORDER);
+        cell.setBorderWidth(0.5f);
+        cell.setPadding(4f);
+        table.addCell(cell);
     }
 
     private void addStyledFixtureCell(PdfPTable table, PdfPCell cell,
